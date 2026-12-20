@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 aurel-agent = { path = "../aurel-agent" }
 aurel-config = { path = "../aurel-config" }
+aurel-context = { path = "../aurel-context" }
 aurel-protocol = { path = "../aurel-protocol" }
 aurel-runtime = { path = "../aurel-runtime" }
 aurel-storage = { path = "../aurel-storage" }

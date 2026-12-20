@@ -1,0 +1,40 @@
+  AUREL v0.1.0   acme    main    mock-model    mock
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ before any write or command.                                                ╭ Plan · Add verification step ──────────╮
+ ▌ You                                                                       │ status: in_progress                    │
+   Plan the verification step.                                               │                                        │
+ · Notice  open file truncated: 'LICENSE' kept 2195 of 2724 bytes to fit the │ Plan: Add verification step [in        │
+ open-files section quota                                                    │ progress]                              │
+ · Notice  open file context truncated: 'NOTES.md' (69 bytes) did not fit the│ Summary: Update NOTES.md and verify    │
+ remaining open-files section quota                                          │ the checklist.                         │
+ ● Tool  submit_plan  Submit plan                                            │ 1. [done] Read NOTES.md                │
+                                                                             │    files: NOTES.md                     │
+ ╭─ Plan · Add verification step ───────────────────────────────────────────╮│    why: Confirm the current checklist. │
+ │ Plan: Add verification step [in progress]                                ││    done: Checklist content is known.   │
+ │ Summary: Update NOTES.md and verify the checklist.                       ││ 2. [pending] Verify the checklist      │
+ │ 1. [done] Read NOTES.md                                                  ││    files: NOTES.md                     │
+ │    files: NOTES.md                                                       ││    why: Keep the release notes         │
+ │    why: Confirm the current checklist.                                   ││ accurate.                              │
+ │    done: Checklist content is known.                                     ││    done: The checklist is complete.    │
+ │ 2. [pending] Verify the checklist                                        ││                                        │
+ │    files: NOTES.md                                                       ││                                        │
+ │    why: Keep the release notes accurate.                                 ││                                        │
+ │    done: The checklist is complete.                                      ││                                        │
+ │                                                                          ││                                        │
+ ╰──────────────────────────────────────────────────────────────────────────╯│                                        │
+ · plan  approved; execution continues through the permission gate (source:  │                                        │
+ user)                                                                       │                                        │
+   Result  submit_plan  · 1 line                                             │                                        │
+   Plan approved. Execute the 2 step(s) in order. Call update_plan_step after│                                        │
+   each step. Mutating tools still go through the permission gate.           │                                        │
+ ● Tool  update_plan_step  Update plan step 1 to done  done                  │                                        │
+   Result  update_plan_step  · 1 line                                        │                                        │
+   Step 1 (Read NOTES.md) marked done. Checkpoint recorded.                  │                                        │
+                                                                             │                                        │
+ ▎ Aurel                                                                     │                                        │
+ ▎ Plan completed and checklist verified.                                    ╰ Esc close · ↑↓ PgUp/PgDn scroll ───────╯
+ ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                                                             │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ↑/↓ PgUp/PgDn scroll panel · Esc close · Ctrl+O expand last result · F1 help
+ ● idle   APPROVAL   session 8bd320f1                                               tokens: 260 in / 20 out / 280 total

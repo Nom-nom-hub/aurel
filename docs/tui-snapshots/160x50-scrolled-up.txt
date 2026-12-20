@@ -1,0 +1,50 @@
+  AUREL v0.1.0   acme    main    mock-model    mock
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ● Tool  update_plan_step  Update plan step 1 to done  done
+   Result  update_plan_step  · 1 line
+   Step 1 (Read NOTES.md) marked done. Checkpoint recorded.
+
+ ▎ Aurel
+ ▎ Plan completed and checklist verified.
+
+ ▌ You
+   Trigger demo failure.
+ · Notice  open file truncated: 'LICENSE' kept 2040 of 2724 bytes to fit the open-files section quota
+ ▌ Error
+ ▌ Provider 'Mock (mock)' request failed: Configuration: provider configuration is invalid: missing API key
+
+ ▌ You
+   Start a long migration guide.
+ · Notice  open file truncated: 'LICENSE' kept 2036 of 2724 bytes to fit the open-files section quota
+ ▎ Aurel
+ ▎ Partial
+ · cancel  Cancellation requested. Waiting for the provider or tool to stop...
+ · cancelled  Turn cancelled. Partial output was kept in the session.
+ ▌ You
+   Give me a detailed summary.
+ · Notice  open file truncated: 'LICENSE' kept 2036 of 2724 bytes to fit the open-files section quota
+ ▎ Aurel
+ ▎ Detailed summary:
+ ▎ Detail line 01: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 02: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 03: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 04: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 05: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 06: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 07: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 08: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 09: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 10: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 11: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 12: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 13: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 14: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 15: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 16: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 17: the runtime keeps events and storage keeps messages.
+ ↓ 43 new lines below · End: jump to the tail
+ ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                                                                                                     │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● idle   APPROVAL   session 49c3623a  scrolled                                                                            tokens: 420 in / 320 out / 740 total

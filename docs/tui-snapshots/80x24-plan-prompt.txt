@@ -1,0 +1,24 @@
+  AUREL v0.1.0   acme    main
+ ──────────────────────────────────────────────────────────────────────────────
+ · Notice  open file truncated: 'LICENSE' kept 2195 of 2724 bytes to fit the
+ open-files section quota
+ · Notice  open file context truncated: 'NOTES.md' (69 bytes) did not fit the
+ remaining open-files section quota
+ ● Tool  submit_plan  Submit plan
+ ╭ Plan approval required ────────────────────────────────────────────────────╮
+ │ Add verification step  awaiting approval                                   │
+ │ Update NOTES.md and verify the checklist.                                  │
+ │ [ ] 1 Read NOTES.md                                                        │
+ │   files: NOTES.md | why: Confirm the current checklist. | done: Checklist  │
+ │   content is known.                                                        │
+ │ [ ] 2 Verify the checklist                                                 │
+ │   files: NOTES.md | why: Keep the release notes accurate. | done: The      │
+ │   checklist is complete.                                                   │
+ │  1 Approve   2 Edit   3 Reject                                             │
+ │ ←/→ choose · Enter confirms · Esc rejects · 2 stops execution so you ca... │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭ Plan review ───────────────────────────────────────────────────────────────╮
+ │ › Approve, edit, or reject the plan above...                               │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ←→ 1/2/3 · Enter · Esc reject
+ ● waiting for you / 0.0s   PLAN   session 0ab6920f        tokens: not reported

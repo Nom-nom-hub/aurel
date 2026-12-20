@@ -1,0 +1,24 @@
+  AUREL v0.1.0   acme    main
+ ──────────────────────────────────────────────────────────────────────────────
+
+ AUREL
+ AI ENGINEERING RUNTIME
+
+ Welcome.
+ Project: acme
+ Branch: main
+ Model: mock-model
+ Provider: mock
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+
+
+
+ ╭ Message ───────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
+ ● idle   APPROVAL   session 0ab6920f                      tokens: not reported

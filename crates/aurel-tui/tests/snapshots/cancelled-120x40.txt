@@ -1,0 +1,40 @@
+  AUREL v0.1.0   aurel    main    qwen2.5-coder    ollama
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ AUREL
+ AI ENGINEERING RUNTIME
+
+ Welcome.
+ Project: aurel
+ Branch: main
+ Model: qwen2.5-coder
+ Provider: ollama
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Write a long migration guide.
+
+ ▎ Aurel
+ ▎ Starting the guide with the upgrade steps so far...
+ · cancel  Cancellation requested. Waiting for the provider or tool to stop...
+ · cancelled  Turn cancelled. Partial output was kept in the session.
+
+
+
+
+
+
+
+
+
+
+
+
+ ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                                                             │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● cancelled   APPROVAL   session cfc7b031                                          tokens: 312 in / 18 out / 330 total

@@ -1,0 +1,24 @@
+  AUREL v0.1.0   acme    main
+ ──────────────────────────────────────────────────────────────────────────────
+
+ ▌ You
+   Trigger demo failure.
+ · Notice  open file truncated: 'LICENSE' kept 2040 of 2724 bytes to fit the
+ open-files section quota
+ ▌ Error
+ ▌ Provider 'Mock (mock)' request failed: Configuration: provider configuration
+ ▌ is invalid: missing API key
+
+ ▌ You
+   Start a long migration guide.
+ · Notice  open file truncated: 'LICENSE' kept 2036 of 2724 bytes to fit the
+ open-files section quota
+ ▎ Aurel
+ ▎ Partial
+ · cancel  Cancellation requested. Waiting for the provider or tool to stop...
+ · cancelled  Turn cancelled. Partial output was kept in the session.
+ ╭ Message ───────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
+ ● cancelled   APPROVAL   session 0ab6920f                 tokens: not reported

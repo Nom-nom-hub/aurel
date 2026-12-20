@@ -1,0 +1,24 @@
+  AUREL v0.1.0   acme    main
+ ──────────────────────────────────────────────────────────────────────────────
+ ▎ Detail line 28: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 29: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 30: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 31: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 32: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 33: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 34: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 35: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 36: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 37: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 38: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 39: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 40: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 41: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 42: the runtime keeps events and storage keeps messages.
+ ▎ Detail line 43: the runtime keeps events and storage keeps messages.
+ ↓ 17 new lines below · End: jump to the tail
+ ╭ Message ───────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
+ ● idle   APPROVAL   session 0ab6920f  scrolled

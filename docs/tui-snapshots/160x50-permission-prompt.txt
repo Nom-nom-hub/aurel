@@ -1,0 +1,50 @@
+  AUREL v0.1.0   acme    main    mock-model    mock
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ AUREL
+ AI ENGINEERING RUNTIME
+
+ Welcome.
+ Project: acme
+ Branch: main
+ Model: mock-model
+ Provider: mock
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Create NOTES.md with the release checklist.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ╭ Permission required ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ write_file  requires [write_project]                                                                                                                       │
+ │ Write NOTES.md                                                                                                                                             │
+ │ risk: This tool changes project files (journaled and reversible with /undo).                                                                               │
+ │ args: {"path": "NOTES.md", "content": "# Release checklist\n- Run cargo test\n- Check snapshots\n- Tag release\n"}                                         │
+ │  1 Allow for session   2 Allow for project   3 Deny                                                                                                        │
+ │ ←/→ choose · Enter confirms · Esc denies · y allow session · a allow project · n/d deny                                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ╭ Prompt ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ › Answer the permission prompt above to continue...                                                                                                        │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ←/→ choose · 1/2/3 or y/a/n/d answer · Enter confirm · Esc deny
+ ● waiting for you | 0.0s   APPROVAL   session 49c3623a                                                                                    tokens: not reported

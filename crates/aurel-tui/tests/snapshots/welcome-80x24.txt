@@ -1,0 +1,24 @@
+  AUREL v0.1.0   aurel    main
+ ──────────────────────────────────────────────────────────────────────────────
+
+ AUREL
+ AI ENGINEERING RUNTIME
+
+ Welcome.
+ Project: aurel
+ Branch: main
+ Model: qwen2.5-coder
+ Provider: ollama
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+
+
+
+ ╭ Message ───────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
+ ● idle   APPROVAL   session cfc7b031     tokens: 9793 in / 76 out / 9869 total

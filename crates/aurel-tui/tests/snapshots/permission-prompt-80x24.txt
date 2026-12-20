@@ -1,0 +1,24 @@
+  AUREL v0.1.0   aurel    main
+ ──────────────────────────────────────────────────────────────────────────────
+ Model: qwen2.5-coder
+ Provider: ollama
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Create NOTES.md with the release checklist.
+ ╭ Permission required ───────────────────────────────────────────────────────╮
+ │ write_file  requires [write_project]                                       │
+ │ Write NOTES.md                                                             │
+ │ risk: writes 1 project file                                                │
+ │ args: {"path":"NOTES.md","content":"# Release checklist\n- Run tests"}     │
+ │  1 Allow for session   2 Allow for project   3 Deny                        │
+ │ ←/→ choose · Enter confirms · Esc denies · y allow session · a allow pr... │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭ Prompt ────────────────────────────────────────────────────────────────────╮
+ │ › Answer the permission prompt above to continue...                        │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ←→ 1-3 y/a/n · Enter · Esc deny
+ ● waiting for you | 0.9s   APPROVAL   session cfc7b031

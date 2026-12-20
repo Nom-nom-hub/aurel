@@ -19,7 +19,7 @@ aurel-cli
   -> aurel-tui, aurel-runtime, aurel-agent, aurel-config, aurel-protocol
 
 aurel-tui
-  -> aurel-runtime, aurel-agent, aurel-config, aurel-protocol,
+  -> aurel-runtime, aurel-agent, aurel-config, aurel-context, aurel-protocol,
      aurel-storage, aurel-tools
 
 aurel-runtime
@@ -53,8 +53,8 @@ The dependency graph is acyclic. The agent never owns a model adapter or UI; con
 | `aurel-models` | `OllamaProvider`, `OpenAiProvider`, `MockProvider`, `ProviderRegistry` from config/environment | `src/ollama.rs`, `src/openai.rs`, `src/mock.rs`, `src/registry.rs` |
 | `aurel-agent` | `AgentBuilder`/`Runner`, approval and plan-approval handlers, state-machine loop, streaming, tool loop, plan gate, journaling, bounded repair, limits, cancellation, persistence | `src/lib.rs`, `src/approval.rs`, `src/journal.rs` |
 | `aurel-runtime` | Composition root: paths/config/storage/providers, sessions, permission engines/modes/policy edits, context assembly, plan approval plumbing, turn orchestration, unified diff, rollback, diagnostics, logging | `src/lib.rs`, `src/diff.rs`, `src/rollback.rs`, `src/logging.rs` |
-| `aurel-tui` | Themes, pure renderer and `UiState`, transcript model, app event loop, permission/plan panels, diff styling, slash commands | `src/theme.rs`, `src/ui.rs`, `src/app.rs` |
-| `aurel-cli` | Clap interface, project/prompt resolution, TTY vs piped mode, subcommands, one-shot streaming, `--rollback-session`, Ctrl+C handling | `src/main.rs` |
+| `aurel-tui` | Themes, pure view model and renderer (`UiState`, layout, scroll metrics, panels, bounded previews), app event loop, modal prompts, mouse/keyboard handling, slash menu, plain-text log; buffer snapshot tests | `src/theme.rs`, `src/ui.rs`, `src/app.rs`, `tests/snapshots.rs`, `tests/snapshots/` |
+| `aurel-cli` | Clap interface, project/prompt resolution, TTY vs piped mode, subcommands, one-shot streaming, `--rollback-session`, Ctrl+C handling, opt-in mock-script test hook | `src/main.rs` |
 
 ## Provider contract
 
@@ -188,14 +188,57 @@ Durability boundary: the user message is persisted before a turn starts; assista
 
 ## TUI
 
-`UiState` and rendering in `aurel-tui/src/ui.rs` are pure; `build_transcript_lines` and panel heights are testable without a terminal. `TranscriptItem` kinds: `Welcome`, `User`, `Assistant`, `Plan`, `Diff`, `Tool`, `Permission`, `Result { error }`, `Warning` (NOTICE), `System`, `Error`.
+`aurel-tui` separates the view model and renderer (`ui.rs`) from the stateful event loop (`app.rs`). Rendering is a pure function of a `UiState` snapshot, so buffer snapshots and scroll math run without a terminal.
 
-- `UiState` holds input/cursor/scroll, state, usage, model/mode/session facts, optional `PermissionView` (tool, summary, permissions, risk, exact bounded detail, selected 0..2 default 2 = Deny), and optional `PlanView` (title, summary, up to four panel steps with files/rationale/done-check/status, more count, selected 0..2 default 2 = Reject).
-- `App::run_loop` selects terminal input, active turn `AgentEvent`s, approval prompts, and plan prompts. Active prompt state is modal: permission handling takes priority, then plan handling, before text editing.
-- Permission and plan keys: Left/Up, Right/Down/Tab cycle; 1/2/3 select directly; Enter confirms; Esc denies/rejects. Dropping a responder fails closed.
-- On `PlanProposed`, the full plan is appended as a `PLAN` transcript item; `PlanUpdated` rewrites that item's status/steps; `PlanDecided` adds a system decision line. `ToolStarted` updates the matching tool item; streaming text updates one assistant item.
-- `/context` calls `Runtime::context_overview` and prints every section with estimated tokens, quota, byte counts, and truncation flags; `/diff` pushes `ItemKind::Diff`; `/undo` calls rollback and prints its report; `/permissions` displays or parses edit forms; `/plan`, `/auto`, `/approve` change mode and explain gate semantics.
-- PgUp/PgDn scroll; Ctrl+C cancels a turn (a second Ctrl+C aborts), clears pending permission/plan prompts, or exits when input is empty.
+### View model
+
+- `TranscriptItem { kind, title, body, streaming, full, expanded }`. Kinds: `Welcome`, `User`, `Assistant`, `Plan`, `Diff`, `Tool`, `Permission`, `Result { error }`, `Verification`, `Warning` (Notice), `System`, `Error`. `body` is the bounded display text; `full` keeps the complete tool result for `Ctrl+O` expansion and the Result panel. Both live tool results and resumed SQLite history populate `full`; `preview_result` keeps 8 lines / 900 characters and appends `… N more lines, press Ctrl+O or open the panel to see all`.
+- `UiState` holds `theme`, `items`, multiline `input` + byte `cursor`, `follow_tail`, `scroll_top`, agent `state`, `turn_active`, `turn_elapsed_ms`, `spinner_tick`, optional `PermissionView` (selected 0..2, default 2 = Deny), optional `PlanView` (up to four steps, selected 0..2, default 2 = Reject), optional `PanelState { kind, title, body, scroll }`, optional `PickerState { selected }`, `slash_index`, project/branch/provider/model/mode/session facts and token usage.
+- `PanelKind`: `Plan`, `Permissions`, `Diff`, `Context`, `Memory`, `Git`, `Result`, `Help`, plus `Info` for generic listings (tools/models/providers/sessions). `PanelState` content is wrapped to the panel width using word-aware `wrap_line`; diff lines use `+` green / `-` red / `@@` accent styling.
+- Text helpers: `wrap_line` breaks at spaces when possible and splits overlong tokens by display width; `clip_with_ellipsis` and `middle_truncate` handle narrow terminals and long paths; wide characters (CJK, box drawing) are measured with `unicode-width`.
+
+### Layout and render pipeline
+
+1. `App::run_loop` reads the real terminal size into `viewport` each iteration, draws `render(frame, &ui)`, then waits on terminal events, active-turn `AgentEvent`s, approval/plan prompts, and a 120 ms spinner tick while a turn is active.
+2. `render` fills the background, handles tiny terminals (`< 20x8` shows `TOO SMALL`), then calls `layout_areas(ui, width, height)`.
+3. `layout_areas` is the single geometry authority shared by rendering and App scroll math. It insets every region one column from the terminal edges. Fixed rows: header 2 (text + bottom hairline), input 3–5 (1–3 logical input rows + rounded border), hint 1, status 1. Remaining rows form `body`, split into `conversation` plus either:
+   - a pending permission or plan prompt at the bottom of the body (its height is computed from wrapped content and clamped to the body), or
+   - a regular panel: side-by-side on the right when `body.width >= 104` (panel width 36% clamped 36–56, conversation minimum 36) or a bottom panel above the conversation on narrower screens (55% of body height clamped 8–16, leaving at least 3 rows).
+4. `render_header` draws the `AUREL vX.Y.Z` wordmark and separate chips: project and branch from 70 columns, model/provider from 90 columns; narrower widths keep only the project chip.
+5. `render_conversation` builds wrapped lines with `build_transcript_lines`, applies `scroll_metrics`, draws the visible window, and when follow is paused reserves the last conversation row for the `↓ N new lines below · End: jump to the tail` hint.
+6. Prompts use rounded bordered panels; regular panels draw a rounded border, title, `Esc close · ↑↓ PgUp/PgDn scroll` bottom title, and their own scroll window. The input box draws prompt mark, placeholder, cursor, and horizontal scroll for long lines. The slash menu or panel picker is drawn last with `Clear` over a floating rounded box.
+7. Header/status/input/panels use theme colors (`obsidian`, `graphite`, `ivory`). The body uses the theme foreground and accent markers. The status bar shows a colored dot + word (`idle`, `thinking`, `running tool`, `waiting for you`, `error`, `cancelled`), mode badge, short session id, scrolled marker, and right-aligned token usage when width permits. Spinner glyph and elapsed seconds live only there.
+8. The footer hint line changes with context (prompt keys, panel keys, or normal input keys).
+
+### Scroll and follow logic
+
+- `scroll_metrics(total_lines, height, follow_tail, scroll_top)`: when `follow_tail` is true, `top = max_scroll` (tail). When false and content overflows, one row is reserved for the hint, so `viewport = height - 1`, `max_scroll = total_lines - viewport`, `top = min(scroll_top, max_scroll)`, and `lines_below = total_lines - top - viewport`. New items appended while paused do not change `top`; `lines_below` grows.
+- `App` uses `layout_areas` + `build_transcript_lines` to compute the same metrics as the renderer. `Up`/`Down` move by one line, `PgUp`/`PgDn` (and Shift variants) by `conversation.height - 1`, mouse wheel by three lines, `Home` sets `follow_tail = false, scroll_top = 0` when the transcript overflows, and `End` sets `follow_tail = true, scroll_top = 0`. Scrolling to or past `max_scroll` resumes follow. Submitting a turn or `/clear` calls `jump_to_tail`.
+- Panels have independent scroll state (`PanelState::scroll`, clamped to wrapped content length minus inner height). When a panel is open, scroll keys and the wheel move the panel, not the transcript.
+- While follow is paused, the bottom status also shows `scrolled`; the conversation's last row shows the hint with `End` to resume.
+
+### Input, keys, and events
+
+- Priority in `App::handle_key`: Ctrl+C, then pending permission, then pending plan, then Ctrl+D/O/P/J/Up/Down, F1, picker, panel, slash menu, then normal editing. Permission/plan prompts are modal and fail closed when their responder is dropped.
+- Permission keys: Left/Up, Right/Down/Tab cycle; `1`/`y` allow session, `2`/`a` allow project, `3`/`n`/`d` deny; Enter confirms; Esc denies. Plan keys: `1`/`y` approve, `2`/`e` edit, `3`/`n`/`d` reject; Enter confirms; Esc rejects.
+- Input supports Unicode-safe cursor movement, Backspace/Delete, multiline paste (normalizes CRLF, preserves line breaks), `Shift+Enter` and `Ctrl+J` newlines, and up to three visible rows. Slash commands filter while the input is a single `/prefix` token; Up/Down navigate, Tab completes, Enter runs the selected command, Esc clears the menu. Outside the menu, Esc closes the picker/panel or clears slash input.
+- History: `Ctrl+Up`/`Ctrl+Down` always walk submitted input; `Up`/`Down` walk history when the input is empty and the transcript fits, otherwise they scroll the transcript.
+- Picker (`Ctrl+P`): lists Plan, Permissions, Diff, Context, Memory, Git, Help, Last result; Enter opens the selected panel, Esc closes.
+- `Ctrl+O`: toggles inline expansion of the last `Result` item. Panels and listings open via `/help`, `/context`, `/permissions`, `/diff`, `/memory`, `/git`, `/tools`, `/models`, `/provider`, `/sessions`, or the picker. Panel/listing commands gather live data from the runtime (`context_overview`, `permission_summary`, `session_diff`, `memory_status`, storage `latest_plan`, `git status --short --branch`, built-in tool registry).
+- `/plan`, `/auto`, `/approve` change session mode; `/theme` switches `ui.theme` for the process. Unknown slash commands produce a dim `slash` system line; planned commands say they are unavailable.
+- Run loop selects approval and plan prompt channels separately from agent events; `receive_approval_prompt`/`receive_plan_prompt` fail closed if no active turn or a prompt is already open. `finish_active_turn` clears streaming flags and prompts, records final state/usage/errors/cancellation, and stops the elapsed timer.
+
+### Terminal lifecycle and plain-text fallback
+
+- `run_tui` prints the already-stored transcript as clean plain lines before `ratatui::init()` (alternate screen), enables bracketed paste and mouse capture, and after the loop disables them (restoring the terminal even on error), restores the screen, then prints newly produced items as plain text. Earlier output is never overwritten. `plain_transcript` skips the welcome header, labels every item kind, and prints `Result` blocks from `full` so complete tool output is available from scrollback/copy.
+- Theme startup: `AUREL_THEME` overrides `general.theme`; if the configured theme is obsidian and `COLORFGBG` reports a light background (`>= 7`), `ivory` is used. Bad config themes return `TuiError::UnknownTheme`.
+- Terminal size events simply lead to a redraw with the new viewport; scroll offsets are clamped by `scroll_metrics` on the next draw/keypress, so narrowing the terminal never hides the anchor outside the content.
+
+### TUI tests and PTY proof
+
+- Unit tests in `app.rs`/`ui.rs` cover scroll offsets, follow pause/resume, new lines while paused, result expand/collapse, panel scrolling, picker, resize clamping, input/history/paste, slash behavior, prompts, themes, and Ctrl+C paths.
+- `tests/snapshots.rs` renders buffers through Ratatui `TestBackend` at 80x24, 120x40, and 160x50 for welcome, running turn (streaming + tool + bounded result), permission prompt, plan panel, diff panel, error, cancelled, and scrolled-up hint. Snapshots are committed under `tests/snapshots/`; `UPDATE_SNAPSHOTS=1` regenerates them.
+- `scripts/tui_pty_snapshots.py` is the real-binary PTY proof: it starts `aurel --provider mock --model mock-model` in a PTY sized by `TIOCSWINSZ`, uses the opt-in `AUREL_TEST_MOCK_SCRIPT` hook (JSON mock turns loaded by the CLI only when set), drives write/read/permission/plan/diff/error/cancel/long-output flows plus keys (digits, PgUp, End, Ctrl+P, Ctrl+O, Ctrl+C), emulates ANSI enough to capture visible screen text, verifies region/width invariants and exit/resume log contents, and writes snapshots to `docs/tui-snapshots/`. CI does not run this script because it needs a PTY and built binary; the committed snapshots are its output.
 
 ## CLI
 
@@ -206,6 +249,7 @@ Clap parses positional `PATH_OR_PROMPT` and optional prompt words, flags, and su
 - `--rollback-session <ID>` opens the runtime from the current directory, calls `Runtime::rollback_session(id)` (which uses the session's stored project root), prints the report, and exits 1 on rollback errors.
 - One-shot mode resolves/creates/resumes the session, applies `--plan`/`--auto` mode overrides, starts a turn with `NonInteractiveApproval` and default `NonInteractivePlanApproval`, streams assistant text to stdout, prints tool/permission/usage/plan activity to stderr (plan text is printed on `PlanProposed`), and exits nonzero on failure. Noninteractive plans are saved and rejected, never executed.
 - `models`, `doctor`, and `providers` support `--json`; `benchmark` exits 2 saying no benchmark ran.
+- Opt-in test hook: when `AUREL_TEST_MOCK_SCRIPT` is set, the CLI reads JSON (inline or a file path), queues scripted `MockProvider` turns (text chunks, delays, tool calls, usage, hangs, pre-stream errors), and registers the mock provider before session resolution. Without the variable nothing is registered; the public provider list and normal CLI behavior are unchanged.
 
 Logging initializes before runtime work and writes to `<data_dir>/logs/aurel.log`; stdout is reserved for user-facing output and streamed assistant text.
 

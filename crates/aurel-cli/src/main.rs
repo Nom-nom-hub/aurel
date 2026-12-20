@@ -7,7 +7,11 @@
 
 use aurel_agent::NonInteractiveApproval;
 use aurel_config::{AppConfig, AurelPaths};
-use aurel_protocol::{AgentEvent, ExecutionMode, PermissionDecision};
+use aurel_models::{MockProvider, MockTurn};
+use aurel_protocol::{
+    AgentEvent, ExecutionMode, PermissionDecision, ProviderError, ProviderErrorKind, TokenUsage,
+    ToolCall,
+};
 use aurel_runtime::logging::{init_logging, log_early_failure};
 use aurel_runtime::{Diagnostic, DiagnosticStatus, Runtime, RuntimeError, TurnRequest, TurnResult};
 use aurel_tui::{run_tui, TuiOptions};
@@ -313,13 +317,17 @@ async fn async_main(cli: Cli) -> u8 {
     };
 
     let log_path = init_logging(&paths);
-    let runtime = match Runtime::open(paths.clone(), config, &project_root) {
+    let mut runtime = match Runtime::open(paths.clone(), config, &project_root) {
         Ok(runtime) => runtime,
         Err(err) => {
             eprintln!("error: {err}");
             return 1;
         }
     };
+    if let Err(err) = register_test_mock_script(&mut runtime) {
+        eprintln!("error: {err}");
+        return 1;
+    }
 
     // Resolve session before choosing the front end.
     let mut resumed = false;
@@ -444,6 +452,87 @@ async fn async_main(cli: Cli) -> u8 {
             1
         }
     }
+}
+
+/// Opt-in test hook: `AUREL_TEST_MOCK_SCRIPT` points at a JSON file (or holds
+/// inline JSON) that queues scripted `MockProvider` turns and registers the
+/// mock provider. Nothing is registered when the variable is absent.
+fn register_test_mock_script(runtime: &mut Runtime) -> Result<(), String> {
+    let raw = match std::env::var("AUREL_TEST_MOCK_SCRIPT") {
+        Ok(value) if !value.trim().is_empty() => value,
+        _ => return Ok(()),
+    };
+    let trimmed = raw.trim();
+    let json_text = if trimmed.starts_with('{') {
+        trimmed.to_string()
+    } else {
+        std::fs::read_to_string(trimmed)
+            .map_err(|err| format!("could not read mock script '{trimmed}': {err}"))?
+    };
+    let script: serde_json::Value = serde_json::from_str(&json_text)
+        .map_err(|err| format!("mock script is not valid JSON: {err}"))?;
+    let mock = MockProvider::single_model();
+    let turns = script
+        .get("turns")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| "mock script needs a 'turns' array".to_string())?;
+    for turn in turns {
+        let mut mock_turn = MockTurn::default();
+        if let Some(chunks) = turn.get("chunks").and_then(|value| value.as_array()) {
+            mock_turn.chunks = chunks
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect();
+        }
+        if let Some(calls) = turn.get("tool_calls").and_then(|value| value.as_array()) {
+            mock_turn.tool_calls = calls
+                .iter()
+                .map(|call| {
+                    ToolCall::new(
+                        call.get("id")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("call"),
+                        call.get("name")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("tool"),
+                        call.get("arguments")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("{}"),
+                    )
+                })
+                .collect();
+        }
+        if let Some(ms) = turn.get("delay_ms").and_then(|value| value.as_u64()) {
+            mock_turn = mock_turn.with_delay(std::time::Duration::from_millis(ms));
+        }
+        if let Some(usage) = turn.get("usage") {
+            mock_turn.usage = TokenUsage::new(
+                usage.get("input").and_then(|value| value.as_u64()),
+                usage.get("output").and_then(|value| value.as_u64()),
+            );
+        }
+        if let Some(hang) = turn
+            .get("hang_after_chunks")
+            .and_then(|value| value.as_u64())
+        {
+            mock_turn = mock_turn.hang_after_chunks(hang as usize);
+        }
+        if let Some(message) = turn.get("error").and_then(|value| value.as_str()) {
+            let kind = match turn.get("error_kind").and_then(|value| value.as_str()) {
+                Some("network") => ProviderErrorKind::Network,
+                Some("timeout") => ProviderErrorKind::Timeout,
+                Some("authentication") => ProviderErrorKind::Authentication,
+                Some("rate_limited") => ProviderErrorKind::RateLimited,
+                Some("configuration") => ProviderErrorKind::Configuration,
+                Some("protocol") => ProviderErrorKind::Protocol,
+                _ => ProviderErrorKind::Server,
+            };
+            mock_turn = mock_turn.fail_before(ProviderError::new(kind, message.to_string()));
+        }
+        mock.queue(mock_turn);
+    }
+    runtime.register_provider(Arc::new(mock));
+    Ok(())
 }
 
 /// Decide whether the first positional is a project path, a prompt, or both.

@@ -1,0 +1,40 @@
+  AUREL v0.1.0   aurel    main    qwen2.5-coder    ollama
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ AUREL
+ AI ENGINEERING RUNTIME
+
+ Welcome.
+ Project: aurel
+ Branch: main
+ Model: qwen2.5-coder
+ Provider: ollama
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Inspect the LICENSE file and explain what it allows.
+
+ ▎ Aurel
+ ▎ I will read the LICENSE file first,
+ ▎ then summarize the key permissions for you.
+
+ ● Tool  read_file  Read LICENSE  done
+   Result  read_file  · 40 lines
+   MIT License line 1: permission is hereby granted
+   MIT License line 2: permission is hereby granted
+   MIT License line 3: permission is hereby granted
+   MIT License line 4: permission is hereby granted
+   MIT License line 5: permission is hereby granted
+   MIT License line 6: permission is hereby granted
+   MIT License line 7: permission is hereby granted
+   MIT License line 8: permission is hereby granted
+   … 32 more lines, press Ctrl+O or open the panel to see all
+
+ ╭ Streaming · Ctrl+C cancels ────────────────────────────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                                                             │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● thinking / 2.3s   APPROVAL   session cfc7b031                                  tokens: 9793 in / 76 out / 9869 total

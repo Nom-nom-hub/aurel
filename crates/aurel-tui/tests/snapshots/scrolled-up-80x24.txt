@@ -1,0 +1,24 @@
+  AUREL v0.1.0   aurel    main
+ ──────────────────────────────────────────────────────────────────────────────
+ Branch: main
+ Model: qwen2.5-coder
+ Provider: ollama
+
+ What are we building today?
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Walk me through every module in this repository.
+
+ ▎ Aurel
+ ▎ Turn 0 detail 0: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 1: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 2: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 3: the runtime keeps events, storage keeps messages.
+ ↓ 77 new lines below · End: jump to the tail
+ ╭ Message ───────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
+ ● idle   APPROVAL   session cfc7b031  scrolled

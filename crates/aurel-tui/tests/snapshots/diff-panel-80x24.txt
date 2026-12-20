@@ -1,0 +1,24 @@
+  AUREL v0.1.0   aurel    main
+ ──────────────────────────────────────────────────────────────────────────────
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Update the greeting in README.md.
+
+ ● Tool  edit_file  Edit README.md  done
+   Result  edit_file
+   Updated README.md (1 replacement)
+ ╭ Diff · 1 file(s) ──────────────────────────────────────────────────────────╮
+ │ diff --git a/README.md b/README.md                                         │
+ │ --- a/README.md                                                            │
+ │ +++ b/README.md                                                            │
+ │ @@ -1,3 +1,3 @@                                                            │
+ │  # Acme                                                                    │
+ │ -hello world                                                               │
+ │ +hello from AUREL                                                          │
+ ╰ Esc close · ↑↓ PgUp/PgDn scroll ───────────────────────────────────────────╯
+ ╭ Message ───────────────────────────────────────────────────────────────────╮
+ │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ PgUp/PgDn panel · Esc close · F1 help
+ ● idle   APPROVAL   session cfc7b031     tokens: 9793 in / 76 out / 9869 total

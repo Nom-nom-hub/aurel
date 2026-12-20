@@ -1,0 +1,24 @@
+  AUREL v0.1.0   acme    main
+ ──────────────────────────────────────────────────────────────────────────────
+
+ Try: explain this codebase · find and fix a bug · /plan add tests · /help
+
+ ▌ You
+   Create NOTES.md with the release checklist.
+
+ ● Tool  write_file  {"path": "NOTES.md", "content": "# Release checklist\n-...
+ ╭ Permission required ───────────────────────────────────────────────────────╮
+ │ write_file  requires [write_project]                                       │
+ │ Write NOTES.md                                                             │
+ │ risk: This tool changes project files (journaled and reversible with       │
+ │ /undo).                                                                    │
+ │ args: {"path": "NOTES.md", "content": "# Release checklist\n- Run cargo    │
+ │ test\n- Check snapshots\n- Tag release\n"}                                 │
+ │  1 Allow for session   2 Allow for project   3 Deny                        │
+ │ ←/→ choose · Enter confirms · Esc denies · y allow session · a allow pr... │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭ Prompt ────────────────────────────────────────────────────────────────────╮
+ │ › Answer the permission prompt above to continue...                        │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ←→ 1-3 y/a/n · Enter · Esc deny
+ ● waiting for you / 1.2s   APPROVAL   session 0ab6920f    tokens: not reported
