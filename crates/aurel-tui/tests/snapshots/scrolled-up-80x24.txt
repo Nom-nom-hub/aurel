@@ -1,24 +1,24 @@
-  AUREL v0.1.0   aurel    main
- ──────────────────────────────────────────────────────────────────────────────
- Branch: main
- Model: qwen2.5-coder
- Provider: ollama
-
- What are we building today?
-
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
-
- ▌ You
-   Walk me through every module in this repository.
-
- ▎ Aurel
- ▎ Turn 0 detail 0: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 1: the runtime keeps events, storage keeps messages.
+ AUREL v0.1.0  aurel   main
+────────────────────────────────────────────────────────────────────────────────
  ▎ Turn 0 detail 2: the runtime keeps events, storage keeps messages.
  ▎ Turn 0 detail 3: the runtime keeps events, storage keeps messages.
- ↓ 77 new lines below · End: jump to the tail
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ▎ Turn 0 detail 4: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 5: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 6: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 7: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 8: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 9: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 10: the runtime keeps events, storage keeps messages.
+ ▎ Turn 0 detail 11: the runtime keeps events, storage keeps messages.
+
+ ✓  Tool  read_file  Read crates/module_0.rs  ok
+ ╭─ Result · read_file ────────────────────────────── 3 lines · press Ctrl+O ─╮
+ │ module 0: summary line                                                     │
+ │ second line                                                                │
+ │ third line                                                                 │
  ╰────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
- ● idle   APPROVAL   session cfc7b031  scrolled
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ new lines below · End: jump to the tail
+ ● idle   APPROVAL   session cfc7b031  scrolled · End jump

@@ -1,29 +1,19 @@
-  AUREL v0.1.0   acme    main    mock-model    mock
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ AUREL v0.1.0  acme   main   mock-model   mock                                       theme obsidian  ·  provider mock
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ▌  You
+     ▌ Create NOTES.md with the release checklist.
 
- AUREL
- AI ENGINEERING RUNTIME
+     ✓  Tool  write_file  Write NOTES.md  ok
 
- Welcome.
- Project: acme
- Branch: main
- Model: mock-model
- Provider: mock
+     ▌ ◆ Permission  write_file
+     ▌ allow for session (source: user)
 
- What are we building today?
+     ╭─ Result · write_file ────────────────────────────────────────────────────────────── 1 line · press Ctrl+O ─╮
+     │ Wrote 69 bytes to NOTES.md                                                                                 │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
-
- ▌ You
-   Create NOTES.md with the release checklist.
-
- ● Tool  write_file  Write NOTES.md
- · Permission  write_file  allow for session (source: user)
-   Result  write_file  · 1 line
-   Wrote 69 bytes to NOTES.md
-
- ▎ Aurel
- ▎ Created NOTES.md
+     ▎  Aurel
+     ▎ Created NOTES.md
 
 
 
@@ -33,8 +23,18 @@
 
 
 
- ╭ Streaming · Ctrl+C cancels ────────────────────────────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                                                             │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
- ● thinking / 0.4s   APPROVAL   session 8bd320f1                                                   tokens: not reported
+
+
+
+
+
+
+
+
+
+
+     ╭─ Streaming · Ctrl+C cancels ───────────────────────────────────────────────────────────────────────────────╮
+     │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+     Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● thinking 0.6s   APPROVAL   session a6b912a4                                                    tokens: not reported

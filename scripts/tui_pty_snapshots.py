@@ -28,7 +28,7 @@ import termios
 import time
 import unicodedata
 
-SIZES = [(80, 24), (120, 40), (160, 50)]
+SIZES = [(80, 24), (120, 40), (190, 50)]
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 OSC_RE = re.compile(r"\x1b\].*?(\x07|\x1b\\)")
@@ -467,11 +467,19 @@ def check_screen(session, name):
 
 
 def capture(session, out_dir, name):
+    # Drain anything already in flight so raw bytes and the text screen match.
+    for _ in range(3):
+        session.drain(0.02)
     text = check_screen(session, name)
     path = os.path.join(out_dir, f"{session.width}x{session.height}-{name}.txt")
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text + "\n")
-    print(f"  saved {os.path.basename(path)}")
+    raw_dir = os.path.join(out_dir, "raw")
+    os.makedirs(raw_dir, exist_ok=True)
+    raw_path = os.path.join(raw_dir, f"{session.width}x{session.height}-{name}.ansi")
+    with open(raw_path, "wb") as handle:
+        handle.write(session.raw)
+    print(f"  saved {os.path.basename(path)} and raw/{os.path.basename(raw_path)}")
     return text
 
 

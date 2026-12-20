@@ -1,0 +1,50 @@
+ AUREL v0.1.0  acme   main   mock-model   mock                                                                                                             theme obsidian  ·  provider mock
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                        ▌  You
+                                        ▌ Create NOTES.md with the release checklist.
+
+                                        ●  Tool  write_file  {"path": "NOTES.md", "content": "# Release checklist\n- R...  running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                        ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+                                        ║  Permission required                                                                            write_file ║
+                                        ║ write_file  requires [write_project]                                                                       ║
+                                        ║ Write NOTES.md                                                                                             ║
+                                        ║ risk: This tool changes project files (journaled and reversible with /undo).                               ║
+                                        ║ args: {"path": "NOTES.md", "content": "# Release checklist\n- Run cargo test\n- Check snapshots\n- Tag     ║
+                                        ║ release\n"}                                                                                                ║
+                                        ║ [ 1 Allow for session ] [ 2 Allow for project ] [ 3 Deny ]                                                 ║
+                                        ║ 1 / y allow session · 2 / a allow project · 3 / n deny · ←/→ choose · Enter confirms · Esc denies          ║
+                                        ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+                                        ╭─ Prompt ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                        │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                        Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● waiting for you 0.1s   APPROVAL   session 3901819b                                                                                                                   tokens: not reported

@@ -1,24 +1,24 @@
-  AUREL v0.1.0   aurel    main
- ──────────────────────────────────────────────────────────────────────────────
- Model: qwen2.5-coder
- Provider: ollama
+ AUREL v0.1.0  aurel   main
+────────────────────────────────────────────────────────────────────────────────
+ ▌  You
+ ▌ Create NOTES.md with the release checklist.
 
- What are we building today?
 
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
 
- ▌ You
-   Create NOTES.md with the release checklist.
- ╭ Permission required ───────────────────────────────────────────────────────╮
- │ write_file  requires [write_project]                                       │
- │ Write NOTES.md                                                             │
- │ risk: writes 1 project file                                                │
- │ args: {"path":"NOTES.md","content":"# Release checklist\n- Run tests"}     │
- │  1 Allow for session   2 Allow for project   3 Deny                        │
- │ ←/→ choose · Enter confirms · Esc denies · y allow session · a allow pr... │
+
+
+ ╔════════════════════════════════════════════════════════════════════════════╗
+ ║  Permission required                                            write_file ║
+ ║ write_file  requires [write_project]                                       ║
+ ║ Write NOTES.md                                                             ║
+ ║ risk: writes 1 project file                                                ║
+ ║ args: {"path":"NOTES.md","content":"# Release checklist\n- Run tests"}     ║
+ ║ [ 1 Allow for session ] [ 2 Allow for project ] [ 3 Deny ]                 ║
+ ║ 1 / y allow session · 2 / a allow project · 3 / n deny · ←/→ choose ·      ║
+ ║ Enter confirms · Esc denies                                                ║
+ ╚════════════════════════════════════════════════════════════════════════════╝
+ ╭─ Prompt ───────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
  ╰────────────────────────────────────────────────────────────────────────────╯
- ╭ Prompt ────────────────────────────────────────────────────────────────────╮
- │ › Answer the permission prompt above to continue...                        │
- ╰────────────────────────────────────────────────────────────────────────────╯
- ←→ 1-3 y/a/n · Enter · Esc deny
- ● waiting for you | 0.9s   APPROVAL   session cfc7b031
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● waiting for you 0.9s   APPROVAL   session cfc7b031

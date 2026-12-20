@@ -1,14 +1,14 @@
-  AUREL v0.1.0   acme    main
- ──────────────────────────────────────────────────────────────────────────────
-   License line 3: permission is hereby granted to use this software.
-   License line 4: permission is hereby granted to use this software.
-   License line 5: permission is hereby granted to use this software.
-   License line 6: permission is hereby granted to use this software.
-   … 34 more lines, press Ctrl+O or open the panel to see all
+ AUREL v0.1.0  acme   main
+────────────────────────────────────────────────────────────────────────────────
+ │ License line 4: permission is hereby granted to use this software.         │
+ │ License line 5: permission is hereby granted to use this software.         │
+ │ License line 6: permission is hereby granted to use this software.         │
+ │ … 34 more lines, press Ctrl+O or open the panel to see all                 │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
- ▎ Aurel
+ ▎  Aurel
  ▎ LICENSE has forty lines of permission text.
- ╭ Diff · 1 file(s) ──────────────────────────────────────────────────────────╮
+ ╭  Diff · 1 file(s)                                               Esc close  ╮
  │ --- /dev/null                                                              │
  │ +++ b/NOTES.md                                                             │
  │ @@ -0,0 +1,4 @@                                                            │
@@ -16,9 +16,9 @@
  │ +- Run cargo test                                                          │
  │ +- Check snapshots                                                         │
  │ +- Tag release                                                             │
- ╰ Esc close · ↑↓ PgUp/PgDn scroll ───────────────────────────────────────────╯
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
  ╰────────────────────────────────────────────────────────────────────────────╯
- ↑↓ PgUp/PgDn panel · Esc close · F1 help
- ● idle   APPROVAL   session 0ab6920f       tokens: 180 in / 14 out / 194 total
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● idle   APPROVAL   session deb35cc8      tokens: 180 in / 14 out / 194 total

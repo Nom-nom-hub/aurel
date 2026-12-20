@@ -1,14 +1,14 @@
-  AUREL v0.1.0   aurel    main
- ──────────────────────────────────────────────────────────────────────────────
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
+ AUREL v0.1.0  aurel   main
+────────────────────────────────────────────────────────────────────────────────
+ ▌  You
+ ▌ Update the greeting in README.md.
 
- ▌ You
-   Update the greeting in README.md.
+ ✓  Tool  edit_file  Edit README.md  ok
+ ╭─ Result · edit_file ─────────────────────────────── 1 line · press Ctrl+O ─╮
+ │ Updated README.md (1 replacement)                                          │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
- ● Tool  edit_file  Edit README.md  done
-   Result  edit_file
-   Updated README.md (1 replacement)
- ╭ Diff · 1 file(s) ──────────────────────────────────────────────────────────╮
+ ╭  Diff · 1 file(s)                                               Esc close  ╮
  │ diff --git a/README.md b/README.md                                         │
  │ --- a/README.md                                                            │
  │ +++ b/README.md                                                            │
@@ -16,9 +16,9 @@
  │  # Acme                                                                    │
  │ -hello world                                                               │
  │ +hello from AUREL                                                          │
- ╰ Esc close · ↑↓ PgUp/PgDn scroll ───────────────────────────────────────────╯
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
  ╰────────────────────────────────────────────────────────────────────────────╯
- ↑↓ PgUp/PgDn panel · Esc close · F1 help
- ● idle   APPROVAL   session cfc7b031     tokens: 9793 in / 76 out / 9869 total
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● idle   APPROVAL   session cfc7b031    tokens: 9793 in / 76 out / 9869 total

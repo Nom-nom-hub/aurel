@@ -1,50 +1,50 @@
-  AUREL v0.1.0   aurel    main    qwen2.5-coder    ollama
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-                                                                                                       ╭ Diff · 1 file(s) ────────────────────────────────────╮
- AUREL                                                                                                 │ diff --git a/README.md b/README.md                   │
- AI ENGINEERING RUNTIME                                                                                │ --- a/README.md                                      │
-                                                                                                       │ +++ b/README.md                                      │
- Welcome.                                                                                              │ @@ -1,3 +1,3 @@                                      │
- Project: aurel                                                                                        │  # Acme                                              │
- Branch: main                                                                                          │ -hello world                                         │
- Model: qwen2.5-coder                                                                                  │ +hello from AUREL                                    │
- Provider: ollama                                                                                      │  Run `aurel` to start.                               │
-                                                                                                       │                                                      │
- What are we building today?                                                                           │                                                      │
-                                                                                                       │                                                      │
- Try: explain this codebase · find and fix a bug · /plan add tests · /help                             │                                                      │
-                                                                                                       │                                                      │
- ▌ You                                                                                                 │                                                      │
-   Update the greeting in README.md.                                                                   │                                                      │
-                                                                                                       │                                                      │
- ● Tool  edit_file  Edit README.md  done                                                               │                                                      │
-   Result  edit_file                                                                                   │                                                      │
-   Updated README.md (1 replacement)                                                                   │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       │                                                      │
-                                                                                                       ╰ Esc close · ↑↓ PgUp/PgDn scroll ─────────────────────╯
- ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                                                                                                     │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- ↑/↓ PgUp/PgDn scroll panel · Esc close · Ctrl+O expand last result · F1 help
- ● idle   APPROVAL   session cfc7b031                                                                                     tokens: 9793 in / 76 out / 9869 total
+ AUREL v0.1.0  aurel   main   qwen2.5-coder   ollama                                                                       theme obsidian  ·  provider ollama
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▌  You                                                                                                      ╭  Diff · 1 file(s)                   Esc close  ╮
+ ▌ Update the greeting in README.md.                                                                         │ diff --git a/README.md b/README.md             │
+                                                                                                             │ --- a/README.md                                │
+ ✓  Tool  edit_file  Edit README.md  ok                                                                      │ +++ b/README.md                                │
+ ╭─ Result · edit_file ─────────────────────────────────────────────────────────── 1 line · press Ctrl+O ─╮  │ @@ -1,3 +1,3 @@                                │
+ │ Updated README.md (1 replacement)                                                                      │  │  # Acme                                        │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────╯  │ -hello world                                   │
+                                                                                                             │ +hello from AUREL                              │
+                                                                                                             │  Run `aurel` to start.                         │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             │                                                │
+                                                                                                             ╰────────────────────────────────────────────────╯
+                         ╭─ Message ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+                         │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                         ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                         Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● idle   APPROVAL   session cfc7b031                                                                                    tokens: 9793 in / 76 out / 9869 total

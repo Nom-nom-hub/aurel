@@ -1,5 +1,8 @@
 //! Theme system. Dark-first: `obsidian` is the default, `graphite` is a cool
 //! dark alternative, and `ivory` is a light theme for bright terminals.
+//!
+//! Surfaces are explicit: bars, cards, chips and lifted gutters each have a
+//! colour so the interface has visual weight beyond text colour.
 
 use ratatui::style::Color;
 
@@ -8,6 +11,10 @@ pub struct Theme {
     pub name: &'static str,
     pub bg: Color,
     pub panel: Color,
+    pub raised: Color,
+    pub header_bg: Color,
+    pub chip_bg: Color,
+    pub status_bg: Color,
     pub text: Color,
     pub muted: Color,
     pub accent: Color,
@@ -33,54 +40,66 @@ impl Theme {
     pub fn obsidian() -> Self {
         Self {
             name: "obsidian",
-            bg: Color::Rgb(9, 10, 13),
-            panel: Color::Rgb(16, 18, 23),
-            text: Color::Rgb(228, 225, 216),
-            muted: Color::Rgb(122, 126, 138),
-            accent: Color::Rgb(203, 170, 101),
-            user: Color::Rgb(124, 178, 213),
-            plan: Color::Rgb(172, 157, 229),
-            tool: Color::Rgb(128, 155, 171),
-            success: Color::Rgb(126, 185, 146),
-            warning: Color::Rgb(226, 186, 106),
-            danger: Color::Rgb(228, 113, 113),
-            border: Color::Rgb(52, 56, 67),
+            bg: Color::Rgb(11, 13, 18),
+            panel: Color::Rgb(18, 23, 34),
+            raised: Color::Rgb(26, 33, 48),
+            header_bg: Color::Rgb(22, 28, 41),
+            chip_bg: Color::Rgb(42, 51, 71),
+            status_bg: Color::Rgb(20, 26, 38),
+            text: Color::Rgb(238, 241, 247),
+            muted: Color::Rgb(163, 173, 194),
+            accent: Color::Rgb(246, 185, 78),
+            user: Color::Rgb(103, 212, 237),
+            plan: Color::Rgb(192, 166, 255),
+            tool: Color::Rgb(139, 208, 245),
+            success: Color::Rgb(111, 219, 154),
+            warning: Color::Rgb(247, 196, 95),
+            danger: Color::Rgb(255, 123, 134),
+            border: Color::Rgb(74, 86, 112),
         }
     }
 
     pub fn graphite() -> Self {
         Self {
             name: "graphite",
-            bg: Color::Rgb(17, 19, 22),
-            panel: Color::Rgb(25, 28, 33),
-            text: Color::Rgb(222, 226, 232),
-            muted: Color::Rgb(118, 126, 138),
-            accent: Color::Rgb(111, 190, 204),
-            user: Color::Rgb(130, 175, 225),
-            plan: Color::Rgb(175, 160, 230),
-            tool: Color::Rgb(140, 158, 174),
-            success: Color::Rgb(128, 190, 150),
-            warning: Color::Rgb(225, 181, 99),
-            danger: Color::Rgb(228, 112, 118),
-            border: Color::Rgb(56, 62, 72),
+            bg: Color::Rgb(16, 20, 25),
+            panel: Color::Rgb(23, 29, 37),
+            raised: Color::Rgb(32, 41, 53),
+            header_bg: Color::Rgb(27, 35, 46),
+            chip_bg: Color::Rgb(48, 61, 78),
+            status_bg: Color::Rgb(24, 32, 42),
+            text: Color::Rgb(233, 238, 245),
+            muted: Color::Rgb(166, 179, 196),
+            accent: Color::Rgb(123, 217, 232),
+            user: Color::Rgb(140, 199, 255),
+            plan: Color::Rgb(196, 176, 255),
+            tool: Color::Rgb(146, 211, 232),
+            success: Color::Rgb(119, 217, 160),
+            warning: Color::Rgb(244, 198, 106),
+            danger: Color::Rgb(255, 135, 145),
+            border: Color::Rgb(74, 90, 109),
         }
     }
 
     pub fn ivory() -> Self {
         Self {
             name: "ivory",
-            bg: Color::Rgb(247, 244, 238),
-            panel: Color::Rgb(255, 255, 252),
-            text: Color::Rgb(34, 36, 42),
-            muted: Color::Rgb(108, 106, 100),
-            accent: Color::Rgb(139, 95, 25),
-            user: Color::Rgb(34, 99, 145),
-            plan: Color::Rgb(97, 74, 160),
-            tool: Color::Rgb(75, 95, 110),
-            success: Color::Rgb(38, 118, 68),
-            warning: Color::Rgb(150, 96, 12),
-            danger: Color::Rgb(176, 48, 48),
-            border: Color::Rgb(203, 196, 183),
+            bg: Color::Rgb(244, 240, 231),
+            panel: Color::Rgb(255, 253, 248),
+            raised: Color::Rgb(234, 228, 215),
+            header_bg: Color::Rgb(231, 223, 208),
+            chip_bg: Color::Rgb(214, 203, 183),
+            status_bg: Color::Rgb(233, 226, 212),
+            text: Color::Rgb(29, 33, 41),
+            muted: Color::Rgb(91, 90, 85),
+            accent: Color::Rgb(139, 90, 10),
+            user: Color::Rgb(14, 100, 140),
+            plan: Color::Rgb(92, 63, 160),
+            tool: Color::Rgb(27, 110, 128),
+            success: Color::Rgb(23, 112, 63),
+            warning: Color::Rgb(138, 82, 0),
+            danger: Color::Rgb(174, 36, 44),
+            border: Color::Rgb(183, 170, 149),
         }
     }
 }
@@ -95,6 +114,29 @@ impl Default for Theme {
 mod tests {
     use super::*;
     use aurel_config::KNOWN_THEMES;
+
+    fn channel(value: u8) -> f64 {
+        let c = value as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn luminance(color: Color) -> f64 {
+        let Color::Rgb(r, g, b) = color else {
+            panic!("expected RGB colour");
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f64 {
+        let la = luminance(a);
+        let lb = luminance(b);
+        let (high, low) = if la >= lb { (la, lb) } else { (lb, la) };
+        (high + 0.05) / (low + 0.05)
+    }
 
     #[test]
     fn every_known_config_theme_exists() {
@@ -116,5 +158,51 @@ mod tests {
         assert!(bg < 30, "obsidian background must be dark");
         assert_ne!(theme.accent, theme.danger);
         assert_ne!(theme.success, theme.warning);
+    }
+
+    #[test]
+    fn body_text_and_muted_text_meet_contrast_targets() {
+        for theme in [Theme::obsidian(), Theme::graphite(), Theme::ivory()] {
+            for surface in [theme.bg, theme.panel, theme.raised] {
+                let body = contrast(theme.text, surface);
+                assert!(
+                    body >= 4.5,
+                    "{} body contrast on {surface:?} is {body:.2}",
+                    theme.name
+                );
+            }
+            for surface in [
+                theme.bg,
+                theme.panel,
+                theme.raised,
+                theme.header_bg,
+                theme.status_bg,
+            ] {
+                let muted = contrast(theme.muted, surface);
+                assert!(
+                    muted >= 4.5,
+                    "{} muted contrast on {surface:?} is {muted:.2}",
+                    theme.name
+                );
+            }
+            let chip = contrast(theme.text, theme.chip_bg);
+            assert!(chip >= 4.5, "{} chip contrast is {chip:.2}", theme.name);
+            let accent = contrast(theme.accent, theme.bg);
+            assert!(
+                accent >= 4.5,
+                "{} accent contrast is {accent:.2}",
+                theme.name
+            );
+        }
+    }
+
+    #[test]
+    fn surfaces_are_distinct_for_each_theme() {
+        for theme in [Theme::obsidian(), Theme::graphite(), Theme::ivory()] {
+            assert_ne!(theme.bg, theme.panel);
+            assert_ne!(theme.panel, theme.raised);
+            assert_ne!(theme.header_bg, theme.chip_bg);
+            assert_ne!(theme.status_bg, theme.bg);
+        }
     }
 }

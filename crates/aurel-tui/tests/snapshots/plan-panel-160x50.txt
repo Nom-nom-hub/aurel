@@ -1,50 +1,50 @@
-  AUREL v0.1.0   aurel    main    qwen2.5-coder    ollama
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ AUREL v0.1.0  aurel   main   qwen2.5-coder   ollama                                                                       theme obsidian  ·  provider ollama
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                         ▌  You
+                         ▌ Find and fix the parser bug.
 
- AUREL
- AI ENGINEERING RUNTIME
-
- Welcome.
- Project: aurel
- Branch: main
- Model: qwen2.5-coder
- Provider: ollama
-
- What are we building today?
-
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
-
- ▌ You
-   Find and fix the parser bug.
-
- ╭─ Plan · Fix parser ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Plan: Fix parser [awaiting approval]                                                                                                                       │
- │ Summary: Repair the tokenizer and add a regression test.                                                                                                   │
- │ 1. [done] Inspect parser                                                                                                                                   │
- │    files: src/parser.rs                                                                                                                                    │
- │    why: Find the failing token path.                                                                                                                       │
- │    done: Cause is recorded.                                                                                                                                │
- │ 2. [in progress] Add regression test                                                                                                                       │
- │    files: tests/parser.rs                                                                                                                                  │
- │    why: Prevent the bug from returning.                                                                                                                    │
- │    done: The test fails before and passes after the fix.                                                                                                   │
- │                                                                                                                                                            │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                         ╭─ Plan · Fix parser ────────────────────────────────────────────────────────────────────────────────────── ─╮
+                         │ Plan: Fix parser [awaiting approval]                                                                       │
+                         │ Summary: Repair the tokenizer and add a regression test.                                                   │
+                         │ 1. [done] Inspect parser                                                                                   │
+                         │    files: src/parser.rs                                                                                    │
+                         │    why: Find the failing token path.                                                                       │
+                         │    done: Cause is recorded.                                                                                │
+                         │ 2. [in progress] Add regression test                                                                       │
+                         │    files: tests/parser.rs                                                                                  │
+                         │    why: Prevent the bug from returning.                                                                    │
+                         │    done: The test fails before and passes after the fix.                                                   │
+                         │                                                                                                            │
+                         ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 
- ╭ Plan approval required ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Fix parser  awaiting approval                                                                                                                              │
- │ Repair the tokenizer and add a regression test.                                                                                                            │
- │ [x] 1 Inspect parser                                                                                                                                       │
- │   files: src/parser.rs | why: Find the failing token path. | done: Cause is recorded.                                                                      │
- │ [~] 2 Add regression test                                                                                                                                  │
- │   files: tests/parser.rs | why: Prevent the bug from returning. | done: The test fails before and passes after the fix.                                    │
- │  1 Approve   2 Edit   3 Reject                                                                                                                             │
- │ ←/→ choose · Enter confirms · Esc rejects · 2 stops execution so you can request changes                                                                   │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- ╭ Plan review ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ › Approve, edit, or reject the plan above...                                                                                                               │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- ←/→ choose · 1 Approve · 2 Edit · 3 Reject · Enter confirm · Esc reject
- ● waiting for you | 1.4s   APPROVAL   session cfc7b031                                                                   tokens: 9793 in / 76 out / 9869 total
+
+
+
+
+
+
+
+
+
+
+
+
+                         ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+                         ║  Plan approval required                                                                         Fix parser ║
+                         ║ Fix parser  awaiting approval                                                                              ║
+                         ║ Repair the tokenizer and add a regression test.                                                            ║
+                         ║ ✓ 1 Inspect parser                                                                                         ║
+                         ║    files: src/parser.rs | why: Find the failing token path. | done: Cause is recorded.                     ║
+                         ║ ◐ 2 Add regression test                                                                                    ║
+                         ║    files: tests/parser.rs | why: Prevent the bug from returning. | done: The test fails before and passes  ║
+                         ║ after the fix.                                                                                             ║
+                         ║ [ 1 Approve ] [ 2 Edit ] [ 3 Reject ]                                                                      ║
+                         ║ ←/→ choose · Enter confirms · Esc rejects · 2 stops execution so you can request changes                   ║
+                         ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+                         ╭─ Plan review ──────────────────────────────────────────────────────────────────────────────────────────────╮
+                         │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                         ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                         Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● waiting for you 1.4s   APPROVAL   session cfc7b031                                                                    tokens: 9793 in / 76 out / 9869 total

@@ -1,18 +1,5 @@
-  AUREL v0.1.0   aurel    main    qwen2.5-coder    ollama
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
- AUREL
- AI ENGINEERING RUNTIME
-
- Welcome.
- Project: aurel
- Branch: main
- Model: qwen2.5-coder
- Provider: ollama
-
- What are we building today?
-
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
+ AUREL v0.1.0  aurel   main   qwen2.5-coder   ollama                                                                       theme obsidian  ·  provider ollama
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 
@@ -27,6 +14,21 @@
 
 
 
+                                         ╭────────────────────────────────────────────────────────────────────────────╮
+                                         │                                                                            │
+                                         │                                 A U R E L                                  │
+                                         │                           AI ENGINEERING RUNTIME                           │
+                                         │                                                                            │
+                                         ╰────────────────────────────────────────────────────────────────────────────╯
+
+                                            Project: aurel · Branch: main · Model: qwen2.5-coder · Provider: ollama
+
+                                                           Welcome back.  What are we building today?
+
+                                                                        Try one of these
+                                                                    › explain this codebase
+                                                                     › find and fix a bug
+                                                                       › /plan add tests
 
 
 
@@ -41,10 +43,8 @@
 
 
 
-
-
- ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                                                                                                     │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
- ● idle   APPROVAL   session cfc7b031                                                                                     tokens: 9793 in / 76 out / 9869 total
+                         ╭─ Message ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+                         │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                         ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                         Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● idle   APPROVAL   session cfc7b031                                                                                    tokens: 9793 in / 76 out / 9869 total

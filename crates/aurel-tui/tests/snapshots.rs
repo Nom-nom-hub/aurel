@@ -8,14 +8,15 @@ use aurel_protocol::{
     PlanStepStatus, TokenUsage,
 };
 use aurel_tui::ui::{
-    render, ItemKind, PanelKind, PanelState, PermissionView, PlanView, TranscriptItem, UiState,
+    compose_frame, header_line, input_geometry, layout_areas, render, ItemKind, PanelKind,
+    PanelState, PermissionView, PlanView, TranscriptItem, UiState,
 };
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SIZES: [(u16, u16); 3] = [(80, 24), (120, 40), (160, 50)];
+const SIZES: [(u16, u16); 4] = [(80, 24), (120, 40), (160, 50), (190, 50)];
 
 fn base_ui() -> UiState {
     let mut ui = UiState::new(aurel_tui::Theme::obsidian());
@@ -337,7 +338,61 @@ fn assert_snapshot(name: &str, ui: &UiState, width: u16, height: u16) {
         );
     }
 
-    // Every screen keeps the same region contract.
+    // Every screen keeps the same region contract and cell-level invariants.
+    let model = compose_frame(ui, width, height);
+    assert_eq!(
+        model.overlaps(),
+        0,
+        "{name} {width}x{height}: two spans drew into the same cells"
+    );
+    let layout = layout_areas(ui, width, height);
+    let theme = &ui.theme;
+    if let Some(geom) = input_geometry(layout.input) {
+        for row in 0..geom.rows {
+            for x in geom.text_x..geom.text_x + geom.text_width as u16 {
+                assert!(
+                    model.text_write_count(x, geom.first_row_y + row) <= 1,
+                    "{name} {width}x{height}: input cell ({x}, {}) written twice",
+                    geom.first_row_y + row
+                );
+            }
+        }
+    }
+    let chips: Vec<_> = header_line(ui, width.saturating_sub(2) as usize)
+        .spans
+        .into_iter()
+        .filter(|span| span.style.bg == Some(theme.chip_bg))
+        .collect();
+    let expected_chips = if width >= 90 { 4 } else { 2 };
+    assert_eq!(
+        chips.len(),
+        expected_chips,
+        "{name} {width}x{height}: header chips need their own chip_bg span"
+    );
+    for chip in &chips {
+        assert!(
+            chip.content.starts_with(' ') && chip.content.ends_with(' '),
+            "{name} {width}x{height}: chip lacks one-cell padding: {:?}",
+            chip.content
+        );
+    }
+    assert_eq!(model.cell(0, 0).bg, Some(theme.header_bg));
+    assert_eq!(model.cell(0, layout.status.y).bg, Some(theme.status_bg));
+    if name == "welcome" {
+        assert_eq!(
+            model.cell(layout.conversation.x, layout.conversation.y).bg,
+            Some(theme.bg)
+        );
+    }
+    let geom = input_geometry(layout.input).expect("input geometry");
+    assert_eq!(
+        model.cell(geom.text_x, geom.first_row_y).bg,
+        Some(theme.panel)
+    );
+    assert_ne!(theme.header_bg, theme.status_bg);
+    assert_ne!(theme.header_bg, theme.panel);
+    assert_ne!(theme.status_bg, theme.bg);
+    assert_ne!(theme.panel, theme.bg);
     assert!(
         lines[0].contains("AUREL"),
         "{name} {width}x{height}: header"
@@ -364,6 +419,129 @@ fn snapshot_all(name: &str, ui: &UiState) {
     for (width, height) in SIZES {
         assert_snapshot(name, ui, width, height);
     }
+}
+
+#[test]
+fn all_screens_have_no_overlapping_spans_at_every_size() {
+    let screens: Vec<(&str, UiState)> = vec![
+        ("welcome", welcome_screen()),
+        ("running-turn", running_turn_screen()),
+        ("permission-prompt", permission_prompt_screen()),
+        ("plan-panel", plan_panel_screen()),
+        ("diff-panel", diff_panel_screen()),
+        ("error", error_screen()),
+        ("cancelled", cancelled_screen()),
+        ("scrolled-up", scrolled_up_screen()),
+    ];
+    for (name, ui) in &screens {
+        for (width, height) in SIZES {
+            let model = compose_frame(ui, width, height);
+            assert_eq!(
+                model.overlaps(),
+                0,
+                "{name} {width}x{height}: overlapping text writes"
+            );
+            let layout = layout_areas(ui, width, height);
+            if let Some(geom) = input_geometry(layout.input) {
+                let mut cursors = 0;
+                for row in 0..geom.rows {
+                    for x in geom.text_x..geom.text_x + geom.text_width as u16 {
+                        let cell = model.cell(x, geom.first_row_y + row);
+                        assert!(model.text_write_count(x, geom.first_row_y + row) <= 1);
+                        if cell.modifier.contains(ratatui::style::Modifier::REVERSED) {
+                            cursors += 1;
+                        }
+                    }
+                }
+                assert_eq!(
+                    cursors, 1,
+                    "{name} {width}x{height}: exactly one cursor cell"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn header_chips_have_individual_span_styles_at_wide_sizes() {
+    let ui = welcome_screen();
+    let theme = &ui.theme;
+    for width in [120usize, 160, 190] {
+        let line = header_line(&ui, width.saturating_sub(2));
+        let chips: Vec<_> = line
+            .spans
+            .iter()
+            .filter(|span| span.style.bg == Some(theme.chip_bg))
+            .collect();
+        assert_eq!(chips.len(), 4, "width {width}");
+        let labels = ["aurel", "main", "qwen2.5-coder", "ollama"];
+        for (chip, label) in chips.iter().zip(labels) {
+            assert!(chip.content.starts_with(' ') && chip.content.ends_with(' '));
+            assert!(
+                chip.content.contains(label),
+                "{label} in {:?}",
+                chip.content
+            );
+        }
+    }
+}
+
+#[test]
+fn input_placeholder_cursor_and_typed_text_never_overlap() {
+    let mut ui = welcome_screen();
+    let (width, height) = (190, 50);
+    let layout = layout_areas(&ui, width, height);
+    let geom = input_geometry(layout.input).unwrap();
+    let empty = compose_frame(&ui, width, height);
+    assert_eq!(empty.overlaps(), 0);
+    let empty_row: String = (geom.text_x..geom.text_x + geom.text_width as u16)
+        .map(|x| empty.cell(x, geom.first_row_y).symbol.as_str())
+        .collect();
+    assert!(empty_row.contains("Ask Aurel to inspect"));
+    assert_eq!(empty.text_write_count(geom.text_x, geom.first_row_y), 1);
+
+    for (text, cursor) in [
+        ("typed text", 0usize),
+        ("typed text", 5),
+        ("typed text", 10),
+        ("typed text", 0),
+    ] {
+        ui.input = text.into();
+        ui.cursor = cursor;
+        let model = compose_frame(&ui, width, height);
+        assert_eq!(model.overlaps(), 0, "{text:?}@{cursor}");
+        let mut reversed = Vec::new();
+        for row in 0..geom.rows {
+            for x in geom.text_x..geom.text_x + geom.text_width as u16 {
+                let cell = model.cell(x, geom.first_row_y + row);
+                assert!(model.text_write_count(x, geom.first_row_y + row) <= 1);
+                if cell.modifier.contains(ratatui::style::Modifier::REVERSED) {
+                    reversed.push((x, geom.first_row_y + row));
+                }
+            }
+        }
+        assert_eq!(reversed.len(), 1, "one cursor cell for {text:?}@{cursor}");
+        let row: String = (geom.text_x..geom.text_x + geom.text_width as u16)
+            .map(|x| model.cell(x, geom.first_row_y).symbol.as_str())
+            .collect();
+        assert!(
+            !row.contains("Ask Aurel"),
+            "placeholder hidden while typing"
+        );
+        assert!(row.contains(text), "typed text remains visible");
+    }
+    ui.input = "x".repeat(500);
+    ui.cursor = 250;
+    let long = compose_frame(&ui, width, height);
+    assert_eq!(long.overlaps(), 0);
+    let reversed: Vec<_> = (geom.text_x..geom.text_x + geom.text_width as u16)
+        .filter(|&x| {
+            long.cell(x, geom.first_row_y)
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        })
+        .collect();
+    assert_eq!(reversed.len(), 1);
 }
 
 #[test]

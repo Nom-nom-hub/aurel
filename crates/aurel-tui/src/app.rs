@@ -250,14 +250,10 @@ impl App {
             welcome_text(&project, &session.provider, &session.model, welcome_back),
         ));
         if !stored.is_empty() {
-            ui.push(TranscriptItem::new(
-                ItemKind::System,
-                Some("SESSION".into()),
-                format!(
-                    "Resumed {} with {} saved message(s). Use /sessions to see recent sessions.",
-                    short_id(&session.id),
-                    stored.len()
-                ),
+            ui.notice = Some(format!(
+                "Session {} · resumed with {} saved message(s)",
+                short_id(&session.id),
+                stored.len()
             ));
             for item in history_items(&stored) {
                 ui.push(item);
@@ -1312,7 +1308,15 @@ impl App {
     async fn open_panel(&mut self, kind: PanelKind) {
         self.ui.picker = None;
         let panel = match kind {
-            PanelKind::Help => PanelState::new(kind, "Help", help_text()),
+            PanelKind::Help => PanelState::new(
+                kind,
+                "Help",
+                format!(
+                    "{}\n\nCurrent session: {}\nUse /sessions to list recent sessions with full ids.",
+                    help_text(),
+                    self.session_id
+                ),
+            ),
             PanelKind::Result => match self.last_result_full() {
                 Some((title, body)) => {
                     PanelState::new(kind, format!("Result · {title}"), body)
@@ -1447,6 +1451,7 @@ impl App {
             return;
         }
         self.clear_input();
+        self.ui.notice = None;
         self.input_history.push(raw.clone());
         if self.input_history.len() > 100 {
             self.input_history.remove(0);
@@ -1710,7 +1715,6 @@ impl App {
                 Err(err) => self.add_error(format!("/sessions failed: {err}")),
             },
             "/clear" => {
-                let previous_id = self.session_id.clone();
                 match self
                     .runtime
                     .create_session(Some(&self.provider), Some(&self.model))
@@ -1742,13 +1746,10 @@ impl App {
                             None,
                             welcome_text(&self.project, &session.provider, &session.model, false),
                         ));
-                        self.add_system(
-                            "SESSION",
-                            format!(
-                                "New session {} started. The previous session {previous_id} is saved and can be reopened with --session {previous_id}.",
-                                short_id(&session.id),
-                            ),
-                        );
+                        self.ui.notice = Some(format!(
+                            "Session {} · previous session saved",
+                            short_id(&session.id)
+                        ));
                     }
                     Err(err) => self.add_error(format!("/clear failed: {err}")),
                 }
@@ -2610,10 +2611,21 @@ mod tests {
             fx.app.runtime.get_session(&original_id).unwrap().model,
             "other-model"
         );
-        assert_eq!(fx.app.ui.items.len(), 2, "welcome + new session notice");
+        assert_eq!(
+            fx.app.ui.items.len(),
+            1,
+            "welcome only; notice is not a transcript item"
+        );
         assert_eq!(fx.app.ui.items[0].kind, ItemKind::Welcome);
-        assert_eq!(last_item(&fx.app).title.as_deref(), Some("SESSION"));
-        assert!(last_item(&fx.app).body.contains(&original_id));
+        let notice = fx.app.ui.notice.as_deref().unwrap_or_default();
+        assert!(notice.starts_with("Session "));
+        assert!(notice.contains("previous session saved"));
+        assert!(
+            !notice.contains(&original_id),
+            "full id belongs in /sessions"
+        );
+        let node = fx.app.ui.items[0].body.as_str();
+        assert!(!node.contains(&original_id));
         assert_eq!(
             fx.app.runtime.session_mode(&fx.app.session_id),
             ExecutionMode::Approval

@@ -1,40 +1,40 @@
-  AUREL v0.1.0   aurel    main    qwen2.5-coder    ollama
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Branch: main
- Model: qwen2.5-coder
- Provider: ollama
+ AUREL v0.1.0  aurel   main   qwen2.5-coder   ollama                               theme obsidian  ·  provider ollama
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ▎ Turn 0 detail 2: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 3: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 4: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 5: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 6: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 7: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 8: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 9: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 10: the runtime keeps events, storage keeps messages.
+     ▎ Turn 0 detail 11: the runtime keeps events, storage keeps messages.
 
- What are we building today?
+     ✓  Tool  read_file  Read crates/module_0.rs  ok
+     ╭─ Result · read_file ────────────────────────────────────────────────────────────── 3 lines · press Ctrl+O ─╮
+     │ module 0: summary line                                                                                     │
+     │ second line                                                                                                │
+     │ third line                                                                                                 │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
+     ▎  Aurel
+     ▎ Turn 1 detail 0: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 1: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 2: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 3: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 4: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 5: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 6: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 7: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 8: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 9: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 10: the runtime keeps events, storage keeps messages.
+     ▎ Turn 1 detail 11: the runtime keeps events, storage keeps messages.
 
- ▌ You
-   Walk me through every module in this repository.
-
- ▎ Aurel
- ▎ Turn 0 detail 0: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 1: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 2: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 3: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 4: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 5: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 6: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 7: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 8: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 9: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 10: the runtime keeps events, storage keeps messages.
- ▎ Turn 0 detail 11: the runtime keeps events, storage keeps messages.
-
- ● Tool  read_file  Read crates/module_0.rs  done
-   Result  read_file
-   module 0: summary line
-   second line
-   third line
-
- ▎ Aurel
- ↓ 61 new lines below · End: jump to the tail
- ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                                                             │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
- ● idle   APPROVAL   session cfc7b031  scrolled                                   tokens: 9793 in / 76 out / 9869 total
+     ✓  Tool  read_file  Read crates/module_1.rs  ok
+     ╭─ Message ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+     │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+     Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+ new lines below · End: jump to the tail
+ ● idle   APPROVAL   session cfc7b031  scrolled · End jump                       tokens: 9793 in / 76 out / 9869 total

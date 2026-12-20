@@ -1,0 +1,50 @@
+ AUREL v0.1.0  acme   main   mock-model   mock                                                                                                             theme obsidian  ·  provider mock
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                        ▌  You
+                                        ▌ Create NOTES.md with the release checklist.
+
+                                        ✓  Tool  write_file  Write NOTES.md  ok
+
+                                        ▌ ◆ Permission  write_file
+                                        ▌ allow for session (source: user)
+
+                                        ╭─ Result · write_file ────────────────────────────────────────────────────────────── 1 line · press Ctrl+O ─╮
+                                        │ Wrote 69 bytes to NOTES.md                                                                                 │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+                                        ▎  Aurel
+                                        ▎ Created NOTES.md with four checklist items.
+
+                                        ▌  You
+                                        ▌ Read LICENSE and summarize it.
+
+                                        ✓  Tool  read_file  Read LICENSE  ok
+
+                                        ▌ ◆ Permission  read_file
+                                        ▌ allow for session (source: user)
+
+                                        ╭─ Result · read_file ───────────────────────────────────────────────────────────── 43 lines · press Ctrl+O ─╮
+                                        │ MIT License                                                                                                │
+                                        │                                                                                                            │
+                                        │ License line 1: permission is hereby granted to use this software.                                         │
+                                        │ License line 2: permission is hereby granted to use this software.                                         │
+                                        │ License line 3: permission is hereby granted to use this software.                                         │
+                                        │ License line 4: permission is hereby granted to use this software.                                         │
+                                        │ License line 5: permission is hereby granted to use this software.                                         │
+                                        │ License line 6: permission is hereby granted to use this software.                                         │
+                                        │ … 34 more lines, press Ctrl+O or open the panel to see all                                                 │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+                                        ▎  Aurel
+                                        ▎ LICENSE has forty lines of permission text.
+
+
+
+
+
+
+                                        ╭─ Message ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                        │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                        Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● idle   APPROVAL   session 3901819b                                                                                                                    tokens: 180 in / 14 out / 194 total

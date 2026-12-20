@@ -1,18 +1,5 @@
-  AUREL v0.1.0   acme    main    mock-model    mock
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
- AUREL
- AI ENGINEERING RUNTIME
-
- Welcome.
- Project: acme
- Branch: main
- Model: mock-model
- Provider: mock
-
- What are we building today?
-
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
+ AUREL v0.1.0  acme   main   mock-model   mock                                       theme obsidian  ·  provider mock
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 
@@ -22,6 +9,21 @@
 
 
 
+                     ╭────────────────────────────────────────────────────────────────────────────╮
+                     │                                                                            │
+                     │                                 A U R E L                                  │
+                     │                           AI ENGINEERING RUNTIME                           │
+                     │                                                                            │
+                     ╰────────────────────────────────────────────────────────────────────────────╯
+
+                           Project: acme · Branch: main · Model: mock-model · Provider: mock
+
+                                       Welcome back.  What are we building today?
+
+                                                    Try one of these
+                                                › explain this codebase
+                                                 › find and fix a bug
+                                                   › /plan add tests
 
 
 
@@ -31,10 +33,8 @@
 
 
 
-
-
- ╭ Message ───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                                                             │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
- ● idle   APPROVAL   session 8bd320f1                                                              tokens: not reported
+     ╭─ Message ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+     │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+     Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● idle   APPROVAL   session a6b912a4                                                             tokens: not reported

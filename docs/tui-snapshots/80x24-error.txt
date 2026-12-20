@@ -1,24 +1,24 @@
-  AUREL v0.1.0   acme    main
- ──────────────────────────────────────────────────────────────────────────────
-   Result  submit_plan  · 1 line
-   Plan approved. Execute the 2 step(s) in order. Call update_plan_step after
-   each step. Mutating tools still go through the permission gate.
- ● Tool  update_plan_step  Update plan step 1 to done  done
-   Result  update_plan_step  · 1 line
-   Step 1 (Read NOTES.md) marked done. Checkpoint recorded.
+ AUREL v0.1.0  acme   main
+────────────────────────────────────────────────────────────────────────────────
+ ╭─ Result · update_plan_step ──────────────────────── 1 line · press Ctrl+O ─╮
+ │ Step 1 (Read NOTES.md) marked done. Checkpoint recorded.                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
- ▎ Aurel
+ ▎  Aurel
  ▎ Plan completed and checklist verified.
 
- ▌ You
-   Trigger demo failure.
- · Notice  open file truncated: 'LICENSE' kept 2040 of 2724 bytes to fit the
- open-files section quota
- ▌ Error
+ ▌  You
+ ▌ Trigger demo failure.
+
+ ▌ ▲ Notice
+ ▌ open file truncated: 'LICENSE' kept 2040 of 2724 bytes to fit the open-files
+ ▌ section quota
+
+ ▌  Error
  ▌ Provider 'Mock (mock)' request failed: Configuration: provider configuration
  ▌ is invalid: missing API key
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
  ╰────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
- ● error   APPROVAL   session 0ab6920f                     tokens: not reported
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● error   APPROVAL   session deb35cc8                    tokens: not reported

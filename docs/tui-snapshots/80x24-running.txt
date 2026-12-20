@@ -1,24 +1,24 @@
-  AUREL v0.1.0   acme    main
- ──────────────────────────────────────────────────────────────────────────────
- Model: mock-model
- Provider: mock
+ AUREL v0.1.0  acme   main
+────────────────────────────────────────────────────────────────────────────────
+ ▌  You
+ ▌ Create NOTES.md with the release checklist.
 
- What are we building today?
+ ✓  Tool  write_file  Write NOTES.md  ok
 
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
+ ▌ ◆ Permission  write_file
+ ▌ allow for session (source: user)
 
- ▌ You
-   Create NOTES.md with the release checklist.
-
- ● Tool  write_file  Write NOTES.md
- · Permission  write_file  allow for session (source: user)
-   Result  write_file  · 1 line
-   Wrote 69 bytes to NOTES.md
-
- ▎ Aurel
- ▎ Created NOTES.md
- ╭ Streaming · Ctrl+C cancels ────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╭─ Result · write_file ────────────────────────────── 1 line · press Ctrl+O ─╮
+ │ Wrote 69 bytes to NOTES.md                                                 │
  ╰────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
- ● thinking / 1.6s   APPROVAL   session 0ab6920f           tokens: not reported
+
+ ▎  Aurel
+ ▎ Created NOTES.md
+
+
+
+ ╭─ Streaming · Ctrl+C cancels ───────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● thinking 0.5s   APPROVAL   session deb35cc8            tokens: not reported

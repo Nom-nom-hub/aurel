@@ -1,0 +1,50 @@
+ AUREL v0.1.0  aurel   main   qwen2.5-coder   ollama                                                                                                     theme obsidian  ·  provider ollama
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                        ▌  You
+                                        ▌ Create NOTES.md with the release checklist.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                        ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+                                        ║  Permission required                                                                            write_file ║
+                                        ║ write_file  requires [write_project]                                                                       ║
+                                        ║ Write NOTES.md                                                                                             ║
+                                        ║ risk: writes 1 project file                                                                                ║
+                                        ║ args: {"path":"NOTES.md","content":"# Release checklist\n- Run tests"}                                     ║
+                                        ║ [ 1 Allow for session ] [ 2 Allow for project ] [ 3 Deny ]                                                 ║
+                                        ║ 1 / y allow session · 2 / a allow project · 3 / n deny · ←/→ choose · Enter confirms · Esc denies          ║
+                                        ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+                                        ╭─ Prompt ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                        │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                        Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● waiting for you 0.9s   APPROVAL   session cfc7b031                                                                                                  tokens: 9793 in / 76 out / 9869 total

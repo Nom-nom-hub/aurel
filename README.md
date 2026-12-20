@@ -271,16 +271,18 @@ Sessions are saved per project. `--resume` opens the latest session for the curr
 
 ### TUI
 
-The full-screen interface is built with Ratatui + Crossterm. It has six regions, inset from the terminal edges by one column: a header bar, the conversation, an optional side or bottom panel, a rounded input box, a key-hint line, and a status bar.
+The full-screen interface is built with Ratatui + Crossterm. It draws through a cell-level frame model: a full-width two-row header bar, a centred conversation column (maximum 110 columns), an optional side or bottom panel, a notice slot, the input box, a key-hint line, and a full-width status bar.
 
 **Layout and look**
 
-- **Header bar:** `AUREL v0.1.0` wordmark plus separate muted chips for the project, branch, model, and provider. Below 90 columns the model/provider chips are dropped; below about 70 columns the header shows the project only and message blocks use compact single-letter markers (`Y`, `A`, `T`, `D`).
-- **Status bar:** colored dot and word (`idle`, `thinking`, `running tool`, `waiting for you`, `error`, `cancelled`), a mode badge (`APPROVAL`, `PLAN`, `AUTO`), the short session id, a `scrolled` marker when follow is paused, and token usage (`tokens: not reported` until the provider reports counts). A spinner and elapsed time appear beside the status word only while a turn runs, never in conversation lines.
-- **Message blocks:** `You` (blue marker), `Aurel` (gold accent bar), boxed `Plan` with `[ ]`, `[~]`, `[x]`, `[!]`, `[-]` step icons, compact one-line `Tool` entries with name/target/status, `Result` with a bounded preview, `Permission` decision lines, `Verification`, `Error` (red accent bar), and dim single-line `System`/`Notice` entries. Long paths and tokens are middle-truncated or clipped with an ellipsis, never cut mid-word without one.
+- **Header bar:** filled dark surface across the full width with the bold amber `AUREL` wordmark, muted version, and project/branch/model/provider chips. Each chip has its own lighter background and one blank cell of padding. Model/provider chips appear from 90 columns, project/branch from 70 (project from 58); narrow widths use compact single-letter message markers (`Y`, `A`). At 118+ columns the right side shows theme and provider status.
+- **Welcome hero:** vertically and horizontally centred block, max 78 columns: framed `A U R E L` wordmark with accent border and `AI ENGINEERING RUNTIME` tagline, a labelled project/branch/model/provider facts row, the question, and three separate dim example-prompt chips. It fits 80x24 without clipping and keeps its composition at 190 columns.
+- **Status bar:** filled surface across the bottom with a coloured dot, separated state word (`idle`, `thinking`, `running tool`, `waiting for you`, `error`, `cancelled`), a filled mode badge (`APPROVAL`, `PLAN`, `AUTO`), short session id, `scrolled` marker when follow is paused, and right-aligned token usage when width permits. Elapsed time appears only beside the state word while a turn runs.
+- **Message blocks:** user turns get a cyan accent bar and filled `You` label with a lifted code gutter; Aurel replies get a distinct amber bar and raised background gutter; plan and diff transcript blocks are boxed with coloured steps/diff lines; tool calls are compact lines with a coloured status glyph (`●` running, `✓` ok, `✗` failed, `○` done); results are boxed in green/red with line counts and `press Ctrl+O` or `expanded`; permissions, errors, warnings, verification, and dim system lines have their own markers. Long paths and tokens are middle-truncated or clipped with an ellipsis.
+- **Short notices:** session notices (for example `Session 6ed52547 · previous session saved`) appear as one dim line in a notice slot above the input, never as transcript items. Full session ids appear only in `/sessions` and the current-session footer of `/help`.
 - **Bounded results:** tool and file output shows at most 8 lines and 900 characters, then `… N more lines, press Ctrl+O or open the panel to see all`. The full payload stays in memory and SQLite; `Ctrl+O` toggles inline expansion of the last result, and the Result panel shows it with its own scroll.
-- **Themes:** `obsidian` (default dark), `graphite` (cool dark), and `ivory` (light). Set `general.theme` in config, override at startup with `AUREL_THEME`, switch at runtime with `/theme <name>`, or let a light `COLORFGBG` background upgrade the default obsidian theme to ivory.
-- **Permission and Plan prompts:** rounded bordered panels above the input. Permission shows tool name, required permissions, summary, risk line, exact bounded arguments, and **1 Allow for session / 2 Allow for project / 3 Deny** (`y` / `a` / `n`/`d` also answer directly). Plan shows title, summary, steps with status icons, files/rationale/done-check, and **1 Approve / 2 Edit / 3 Reject**. Both default to the safe denial/rejection choice; Left/Right/Tab cycle, Enter confirms, Esc denies/rejects. Dropping a responder fails closed.
+- **Themes:** `obsidian` (default dark), `graphite` (cool dark), and `ivory` (light). Surfaces (`bg`, `panel`, `raised`, `header_bg`, `chip_bg`, `status_bg`) are explicit theme fields; contrast tests require body text at least 4.5 and muted/large labels at least 3. Set `general.theme` in config, override at startup with `AUREL_THEME`, switch at runtime with `/theme <name>`, or let a light `COLORFGBG` background upgrade obsidian to ivory.
+- **Permission and Plan prompts:** strongly bordered cards above the input with a filled title row, wrapped body content, bottom-aligned bordered choice buttons, and a hint line. Permission shows tool name, required permissions, summary, risk line, exact bounded arguments, and **1 Allow for session / 2 Allow for project / 3 Deny** (`y`/`a`/`n`/`d` also answer directly). Plan shows title, summary, steps with coloured status glyphs, files/rationale/done-check, and **1 Approve / 2 Edit / 3 Reject**. Both default to the safe denial/rejection choice; Left/Right/Tab cycle, Enter confirms, Esc denies/rejects. Dropping a responder fails closed.
 
 **Scrolling and follow**
 
@@ -291,54 +293,44 @@ The full-screen interface is built with Ratatui + Crossterm. It has six regions,
 
 **Input and slash menu**
 
-- The rounded input box shows a `›` prompt mark, placeholder text, cursor, and grows up to three rows for multiline input. `Enter` sends, `Shift+Enter` or `Ctrl+J` inserts a newline, and bracketed multiline paste keeps its line breaks.
+- The bordered input box places its title in a real gap in the top border, reserves one padding cell, a separate `›` prompt-mark cell, and draws the cursor as a single inverse cell. The placeholder is drawn only in the cells after the cursor and disappears when typing; long lines scroll with ellipses while keeping the cursor visible. It grows up to three rows for multiline input. `Enter` sends, `Shift+Enter` or `Ctrl+J` inserts a newline, and bracketed multiline paste keeps its line breaks.
 - Typing `/` opens a command menu filtered as you type, with descriptions; `Up`/`Down` navigate, `Tab` completes, `Enter` runs the selected command, and `Esc` dismisses it.
 - A visible hint line lists the current keys (scrolling, send/newline, expand, help). `F1`, or `?` with empty input, opens Help.
 - `Ctrl+C` requests graceful cancellation, a second `Ctrl+C` aborts a hung turn, `Ctrl+C` clears typed input, and with empty input it exits. Cancellation state is shown in the transcript and status bar.
 
 **Panels**
 
-`Ctrl+P` opens the panel picker: Plan, Permissions, Diff, Context, Memory, Git, Help, and Last result. Slash commands open matching panels directly (`/help`, `/context`, `/permissions`, `/diff`, `/memory`, `/git`, `/tools`, `/models`, `/provider`, `/sessions`). Panels open on the right when the body is at least 104 columns wide and at the bottom on narrower screens. Each has a border, title bar, footer with `Esc close · ↑↓ PgUp/PgDn scroll`, and its own scroll offset; `Esc` closes it.
+`Ctrl+P` opens the panel picker: Plan, Permissions, Diff, Context, Memory, Git, Help, and Last result. Slash commands open matching panels directly (`/help`, `/context`, `/permissions`, `/diff`, `/memory`, `/git`, `/tools`, `/models`, `/provider`, `/sessions`). Panels open on the right when the body is at least 118 columns wide (conversation capped at 110) and at the bottom on narrower screens. Each has a filled title bar, coloured border by kind, `Esc close` in the title bar, section spacing, and its own scroll offset; `Esc` closes it.
 
 No emoji are used and no private chain-of-thought is shown. Slash commands operate on real runtime state; commands for later phases say plainly that they are unavailable.
 
-Rendered-buffer snapshots (80x24, 120x40, 160x50) live in [`crates/aurel-tui/tests/snapshots/`](crates/aurel-tui/tests/snapshots/) and real-binary PTY text snapshots live in [`docs/tui-snapshots/`](docs/tui-snapshots/). The welcome screen looks like this at 80x24:
+Rendered-buffer snapshots (80x24, 120x40, 160x50, 190x50) live in [`crates/aurel-tui/tests/snapshots/`](crates/aurel-tui/tests/snapshots/). Real-binary PTY text snapshots live in [`docs/tui-snapshots/`](docs/tui-snapshots/), and the raw ANSI/truecolor capture for every PTY screen at 80x24, 120x40, and 190x50 lives in [`docs/tui-snapshots/raw/`](docs/tui-snapshots/raw/) (for example `190x50-welcome.ansi`). The welcome screen looks like this at 80x24:
 
 ```text
-  AUREL v0.1.0   acme    main
- ──────────────────────────────────────────────────────────────────────────────
+ AUREL v0.1.0  acme   main
+────────────────────────────────────────────────────────────────────────────────
 
- AUREL
- AI ENGINEERING RUNTIME
-
- Welcome.
- Project: acme
- Branch: main
- Model: mock-model
- Provider: mock
-
- What are we building today?
-
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
-
-
-
-
-
-
-
-
-
-
-
-
-
-
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │                                                                            │
+ │                                 A U R E L                                  │
+ │                           AI ENGINEERING RUNTIME                           │
+ │                                                                            │
  ╰────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
- ● idle   APPROVAL   session 1a2b3c4d                      tokens: not reported
+
+       Project: acme · Branch: main · Model: mock-model · Provider: mock
+
+                   Welcome back.  What are we building today?
+
+                                Try one of these
+                            › explain this codebase
+                             › find and fix a bug
+                               › /plan add tests
+
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● idle   APPROVAL   session 62f1cfd1                     tokens: not reported
 ```
 
 ### Diagnostics and logging
@@ -442,7 +434,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 ```
 
-The suite contains 217 tests. It never calls a paid API and needs no external network access (adapter tests bind only to `127.0.0.1`):
+The suite contains 227 tests. It never calls a paid API and needs no external network access (adapter tests bind only to `127.0.0.1`):
 
 - `aurel-models`: 16 adapter unit tests plus 10 tests against a local `127.0.0.1` TCP server (fragmented streaming, errors, tool-call deltas, usage, auth, cancellation).
 - `aurel-context`: 20 tests covering quota allocation, deterministic estimates, no-window fixed caps, protected user/plan retention, visible truncation, conversation/tool pairing, `.gitignore` map, open-file framing, and untrusted tag sanitization.
@@ -452,19 +444,19 @@ The suite contains 217 tests. It never calls a paid API and needs no external ne
 - `aurel-storage`: 13 tests for migrations, sessions, messages, plans, checkpoints, journal, grants, and usage.
 - `aurel-permissions`: 12 tests including revocation and policy edits.
 - `aurel-protocol`: 4 tests for the plan model and validation.
-- `aurel-tui`: 43 tests — 35 state/rendering tests covering scrolling offsets, auto-follow pause/resume, new-lines hint, result expand/collapse, panel scrolling, panel picker, resize clamping, multiline input/paste, history, slash menu and completion, themes, permission/plan prompts, slash commands, and both Ctrl+C paths; plus 8 integration snapshot tests covering welcome, running turn with streaming text + tool call + bounded result, permission prompt, plan panel, diff panel, error, cancelled, and scrolled-up hint at 80x24, 120x40, and 160x50 (24 snapshots).
+- `aurel-tui`: 53 tests — 42 unit tests (17 app state tests, 21 view/render tests, 4 theme contrast tests) covering scrolling offsets, auto-follow pause/resume, new-lines hint, result expand/collapse, panel scrolling, panel picker, resize clamping, multiline input/paste, history, slash menu and completion, themes, permission/plan prompts, slash commands, both Ctrl+C paths, input cursor/placeholder/typed-text separation and long-line scrolling, hero centring at each size, header chip styles, distinct role surfaces, and zero-overlap frame checks; plus 11 integration tests: 8 screen snapshots at 80x24, 120x40, 160x50, and 190x50 (32 snapshots) and 3 cell-level self-check suites for overlaps, header chip spans, and input states.
 - `aurel-cli`: 7 parser tests including `--rollback-session`.
 - `aurel-config`: 10 tests.
 
 CI (`.github/workflows/ci.yml`) runs formatting and clippy on Ubuntu and the full test suite on Ubuntu, Windows, and macOS using stable Rust. Tests build their own mock providers and local test servers; CI needs no API keys.
 
-To regenerate the rendered-buffer snapshots: `UPDATE_SNAPSHOTS=1 cargo test -p aurel-tui --test snapshots`. For the real-binary PTY proof, build the CLI and run `python3 scripts/tui_pty_snapshots.py --binary target/debug/aurel`; the script launches `aurel --provider mock --model mock-model` in a PTY with a test-only `AUREL_TEST_MOCK_SCRIPT` turn script, drives a scripted session at 80x24, 120x40, and 160x50, and writes screen text plus exit/resume plain-log snapshots to `docs/tui-snapshots/`. Those snapshots show the welcome screen, permission prompt, running turn, bounded result, slash menu, diff panel, plan prompt, plan panel, error, cancelled, and scrolled-up state; the script asserts header/status regions, line widths, status words, the new-lines hint, scrolling to the tail, and full-result content in the plain logs.
+To regenerate the rendered-buffer snapshots: `UPDATE_SNAPSHOTS=1 cargo test -p aurel-tui --test snapshots`. For the real-binary PTY proof, build the CLI and run `python3 scripts/tui_pty_snapshots.py --binary target/debug/aurel`; the script launches `aurel --provider mock --model mock-model` in a PTY with a test-only `AUREL_TEST_MOCK_SCRIPT` turn script, drives a scripted session at 80x24, 120x40, and 190x50, and writes screen text, exit/resume plain-log snapshots, and raw ANSI bytes (from process start through the snapshot) to `docs/tui-snapshots/` and `docs/tui-snapshots/raw/`. Those snapshots show the welcome screen, permission prompt, running turn, bounded result, slash menu, diff panel, plan prompt, plan panel, error, cancelled, and scrolled-up state (33 raw captures). The script asserts header/status regions, line widths, status words, the new-lines hint, scrolling to the tail, and full-result content in the plain logs.
 
 ### Not verified in this environment
 
 - This turn ran the suite on Linux only. Windows and macOS behavior (including real PowerShell/`cmd` execution and `taskkill` process-tree termination) is covered by platform-neutral tests and pure helper tests but was not executed on Windows or macOS here; CI is expected to run it.
 - No live Ollama model, paid OpenAI endpoint, or external provider was called. Provider behavior is tested against the scripted mock and local loopback HTTP test servers.
-- The TUI was verified through rendered-buffer snapshot tests and the real-binary PTY harness using the scripted mock provider, not against a live Ollama/OpenAI stream. The PTY snapshots are text screens: colors, 256-color/truecolor rendering, and actual terminal mouse-wheel/Shift-selection behavior were not visually inspected in a human terminal. Check those in a real terminal on your platform; Windows PTY behavior was not run here.
+- The TUI was verified through rendered-buffer snapshot tests, cell-level overlap/colour checks, and the real-binary PTY harness using the scripted mock provider, not against a live Ollama/OpenAI stream. The raw PTY captures contain truecolor SGR sequences and were replayed through the harness emulator to confirm they reproduce each saved text screen, but they were not rendered to images or inspected in a human terminal here. Actual terminal colour appearance, mouse-wheel/Shift-selection behavior, and Windows PTY behavior remain to be checked in a real terminal.
 
 ## Roadmap: what Phase 4 needs
 

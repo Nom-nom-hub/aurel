@@ -1,24 +1,24 @@
-  AUREL v0.1.0   aurel    main
- ──────────────────────────────────────────────────────────────────────────────
- Project: aurel
- Branch: main
- Model: qwen2.5-coder
- Provider: ollama
+ AUREL v0.1.0  aurel   main
+────────────────────────────────────────────────────────────────────────────────
+ ▌  You
+ ▌ Summarize the repository.
 
- What are we building today?
+ ○  Tool  read_file  Read README.md  done
 
- Try: explain this codebase · find and fix a bug · /plan add tests · /help
-
- ▌ You
-   Summarize the repository.
-
- ● Tool  read_file  Read README.md
-
- ▌ Error
+ ▌  Error
  ▌ Provider request failed: server returned 503 Service Unavailable. Check the
  ▌ provider and retry.
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
+
+
+
+
+
+
+
+
+
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
  ╰────────────────────────────────────────────────────────────────────────────╯
- Enter send · Shift+Enter newline · PgUp/PgDn scroll · Ctrl+O expand · / help
- ● error   APPROVAL   session cfc7b031    tokens: 9793 in / 76 out / 9869 total
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● error   APPROVAL   session cfc7b031   tokens: 9793 in / 76 out / 9869 total

@@ -1,0 +1,50 @@
+ AUREL v0.1.0  acme   main   mock-model   mock                                                                                                             theme obsidian  ·  provider mock
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                        │    done: Checklist content is known.                                                                       │
+                                        │ 2. [pending] Verify the checklist                                                                          │
+                                        │    files: NOTES.md                                                                                         │
+                                        │    why: Keep the release notes accurate.                                                                   │
+                                        │    done: The checklist is complete.                                                                        │
+                                        │                                                                                                            │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+                                        │ PLAN  approved; execution continues through the permission gate (source: user)
+
+                                        ╭─ Result · submit_plan ───────────────────────────────────────────────────────────── 1 line · press Ctrl+O ─╮
+                                        │ Plan approved. Execute the 2 step(s) in order. Call update_plan_step after each step. Mutating tools still │
+                                        │ go through the permission gate.                                                                            │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                        ✓  Tool  update_plan_step  Update plan step 1 to done  ok
+                                        ╭─ Result · update_plan_step ──────────────────────────────────────────────────────── 1 line · press Ctrl+O ─╮
+                                        │ Step 1 (Read NOTES.md) marked done. Checkpoint recorded.                                                   │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+                                        ▎  Aurel
+                                        ▎ Plan completed and checklist verified.
+
+                                        ▌  You
+                                        ▌ Trigger demo failure.
+
+                                        ▌ ▲ Notice
+                                        ▌ open file truncated: 'LICENSE' kept 2040 of 2724 bytes to fit the open-files section quota
+
+                                        ▌  Error
+                                        ▌ Provider 'Mock (mock)' request failed: Configuration: provider configuration is invalid: missing API key
+
+                                        ▌  You
+                                        ▌ Start a long migration guide.
+
+                                        ▌ ▲ Notice
+                                        ▌ open file truncated: 'LICENSE' kept 2036 of 2724 bytes to fit the open-files section quota
+
+                                        ▎  Aurel
+                                        ▎ Partial
+
+                                        │ CANCEL  Cancellation requested. Waiting for the provider or tool to stop...
+
+                                        │ CANCELLED  Turn cancelled. Partial output was kept in the session.
+                                        ╭─ Message ──────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                        │ ›  Ask Aurel to inspect, explain, or change the code...                                                    │
+                                        ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                        Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand · F1 help · / commands
+ ● cancelled   APPROVAL   session 3901819b                                                                                                                              tokens: not reported

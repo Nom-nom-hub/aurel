@@ -1,14 +1,14 @@
-  AUREL v0.1.0   acme    main
- ──────────────────────────────────────────────────────────────────────────────
-   Plan approved. Execute the 2 step(s) in order. Call update_plan_step after
-   each step. Mutating tools still go through the permission gate.
- ● Tool  update_plan_step  Update plan step 1 to done  done
-   Result  update_plan_step  · 1 line
-   Step 1 (Read NOTES.md) marked done. Checkpoint recorded.
+ AUREL v0.1.0  acme   main
+────────────────────────────────────────────────────────────────────────────────
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ✓  Tool  update_plan_step  Update plan step 1 to done  ok
+ ╭─ Result · update_plan_step ──────────────────────── 1 line · press Ctrl+O ─╮
+ │ Step 1 (Read NOTES.md) marked done. Checkpoint recorded.                   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
- ▎ Aurel
+ ▎  Aurel
  ▎ Plan completed and checklist verified.
- ╭ Plan · Add verification step ──────────────────────────────────────────────╮
+ ╭  Plan · Add verification step                                   Esc close  ╮
  │ status: in_progress                                                        │
  │                                                                            │
  │ Plan: Add verification step [in progress]                                  │
@@ -16,9 +16,9 @@
  │ 1. [done] Read NOTES.md                                                    │
  │    files: NOTES.md                                                         │
  │    why: Confirm the current checklist.                                     │
- ╰ Esc close · ↑↓ PgUp/PgDn scroll ───────────────────────────────────────────╯
- ╭ Message ───────────────────────────────────────────────────────────────────╮
- │ › Ask Aurel to inspect, explain, or change the code...                     │
  ╰────────────────────────────────────────────────────────────────────────────╯
- ↑↓ PgUp/PgDn panel · Esc close · F1 help
- ● idle   APPROVAL   session 0ab6920f       tokens: 260 in / 20 out / 280 total
+ ╭─ Message ──────────────────────────────────────────────────────────────────╮
+ │ ›  Ask Aurel to inspect, explain, or change the code...                    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Enter send · Shift+Enter newline · ↑/↓ scroll · PgUp/PgDn page · Ctrl+O expand
+ ● idle   APPROVAL   session deb35cc8      tokens: 260 in / 20 out / 280 total
