@@ -1,0 +1,36 @@
+name: Phase 3 tree import
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply verified archive to main
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 "https://tmpfiles.org/dl/1797729244.55f18f4ad6bf264f/wfARsqY47Ydl/aurel.tar.xz" -o /tmp/aurel.tar.xz
+          echo "29ec2a0e252e9e3aafd3c787293066a3282b1f6af107d25e6d8e4400283f6f04  /tmp/aurel.tar.xz" | sha256sum -c -
+          tar -tJf /tmp/aurel.tar.xz > /tmp/aurel-files.txt
+          grep -qx 'crates/aurel-runtime/tests/coding_harness.rs' /tmp/aurel-files.txt
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          tar -xJf /tmp/aurel.tar.xz
+          mkdir -p .github/workflows
+          git show HEAD:.github/workflows/phase3-import.yml > .github/workflows/phase3-import.yml
+          test -f .github/workflows/ci.yml
+          git add -A
+          if git diff --cached --quiet; then echo 'No changes to apply'; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Apply AUREL Phase 3 tree'
+          git push origin HEAD:main
+          echo "REMOTE_COMMIT=$(git rev-parse HEAD)"
+          echo "REMOTE_TREE=$(git rev-parse HEAD^{tree})"
+          echo "EXPECTED_TREE=5d3a44b82a85e764049566cdbcf5d0e7ade26e56"
