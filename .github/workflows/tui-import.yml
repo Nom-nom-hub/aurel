@@ -1,0 +1,25 @@
+name: TUI tree import
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and verify archive
+        run: |
+          curl -fsSL 'https://tmpfiles.org/dl/1797732631.10510d9d18494afe/wUAZsGutyJIm/.tui-import.tar.xz' -o /tmp/aurel-tui.tar.xz
+          echo 'bce69fda8765791b78ba49cba004d5663e84fa357d1c8e45698a301ecc1592c9  /tmp/aurel-tui.tar.xz' | sha256sum -c -
+      - name: Replace tree and commit
+        run: |
+          git config user.name 'Freebuff'
+          git config user.email 'noreply@freebuff.com'
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          tar -xJf /tmp/aurel-tui.tar.xz
+          git checkout HEAD -- .github/workflows/tui-import.yml
+          git add -A
+          git commit -m 'Rebuild the AUREL TUI: layout, scrollback, panels, and PTY snapshots' -m 'Imported verified tree a2c7092 from the chat branch.' -m '🤖 Generated with Freebuff' -m 'Co-Authored-By: Freebuff <noreply@freebuff.com>'
+          git push origin HEAD:main
