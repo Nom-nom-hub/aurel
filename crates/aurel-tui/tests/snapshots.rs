@@ -322,12 +322,14 @@ fn assert_snapshot(name: &str, ui: &UiState, width: u16, height: u16) {
     if std::env::var("UPDATE_SNAPSHOTS").as_deref() == Ok("1") {
         fs::write(&path, &text).unwrap();
     } else {
-        let expected = fs::read_to_string(&path).unwrap_or_else(|err| {
-            panic!(
-                "missing snapshot {}: {err}. Run UPDATE_SNAPSHOTS=1 cargo test -p aurel-tui --test snapshots",
-                path.display()
-            )
-        });
+        let expected = fs::read_to_string(&path)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "missing snapshot {}: {err}. Run UPDATE_SNAPSHOTS=1 cargo test -p aurel-tui --test snapshots",
+                    path.display()
+                )
+            })
+            .replace("\r\n", "\n");
         assert_eq!(
             text, expected,
             "snapshot mismatch for {}. Regenerate with UPDATE_SNAPSHOTS=1 if the change is intended.",
