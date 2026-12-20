@@ -2,9 +2,9 @@
 
 **AI engineering runtime.** A provider-independent AI coding CLI and agent harness written in Rust.
 
-AUREL wraps language models in a real engineering harness: repository context, an explicit agent state machine, streaming responses, tool execution behind a default-deny permission boundary, cancellation, budgets, SQLite session history, and a dark-first Ratatui interface. Ollama is a first-class, local-first provider. OpenAI and OpenAI-compatible endpoints are also supported.
+AUREL wraps language models in a real engineering harness: budgeted repository context, a project map and text search, an explicit agent state machine, streaming responses, a full coding tool set behind a default-deny permission boundary, structured plans with an approval gate, a patch journal with unified diff and rollback, cancellation, bounded repair, SQLite session history, and a dark-first Ratatui interface. Ollama is a first-class, local-first provider. OpenAI and OpenAI-compatible endpoints are also supported.
 
-> **Status: Phase 1 and Phase 2 are implemented.** This is a working foundation, not the complete product. The current build is honest about what it does not have yet; see [Status](#status) and [Not in this build](#not-in-this-build).
+> **Status: Phases 1, 2, and 3 are implemented and tested.** This is a working coding harness, not the complete product. See [Status](#status) and [Not in this build](#not-in-this-build) for the exact boundary.
 
 ## Quickstart
 
@@ -38,24 +38,25 @@ If Ollama is not already running as a service, keep `ollama serve` running in an
 ### 3. Run
 
 ```bash
-aurel                                   # interactive TUI in the current project
-aurel .                                 # interactive TUI for a specific project directory
-aurel "Explain this repository"         # noninteractive one-shot, streamed to stdout
-aurel . "Find the auth bug" --plan      # read-only plan mode for one project
-aurel --auto "Add tests for parser"     # opt into unattended project tools for this run
-aurel --resume                          # reopen the latest session for this project
-aurel --session <id>                    # reopen a specific session
+aurel                                         # interactive TUI in the current project
+aurel .                                       # interactive TUI for a specific project directory
+aurel "Explain this repository"               # noninteractive one-shot, streamed to stdout
+aurel . "Find the auth bug" --plan            # read-only plan turn; noninteractive plans are saved, not executed
+aurel --auto "Add tests for parser"           # skip the plan gate and auto-allow project tools (permission checks still apply)
+aurel --resume                                # reopen the latest session for this project
+aurel --session <id>                          # reopen a specific session
+aurel --rollback-session <id>                 # roll back journaled file changes from a session, then exit
 ```
 
 In the TUI, type a request and press Enter. Ctrl+C cancels a running turn gracefully; a second Ctrl+C aborts the task. Ctrl+C clears typed input, or exits when the input is empty. PgUp and PgDn scroll the conversation.
 
-Noninteractive mode streams assistant text to stdout and tool/usage progress to stderr. It is designed for scripts and pipes:
+Noninteractive mode streams assistant text to stdout and tool/usage/plan progress to stderr. It is designed for scripts and pipes:
 
 ```bash
 aurel . "Summarize this repository" --plan > summary.txt
 ```
 
-Noninteractive runs cannot answer approval prompts, so they fail closed: a tool that needs approval is denied unless `--auto` (or a previously saved project grant, or an explicit config mode) allows it.
+Noninteractive runs cannot answer permission or plan prompts, so they fail closed: a tool that needs approval is denied unless a session/project grant, `--auto`, an explicit config mode, or the selected mode allows it. In `--plan` mode the model explores read-only and can submit a structured plan, but a noninteractive plan is **saved and not executed**; use the TUI (or another grant-holding run) to approve and execute it.
 
 ## Commands
 
@@ -66,34 +67,47 @@ Noninteractive runs cannot answer approval prompts, so they fail closed: a tool 
 | `aurel "prompt"` / `aurel . "prompt"` | Noninteractive one-shot turn |
 | `--model <MODEL>` | Model for a new session or override for a resumed session |
 | `--provider <PROVIDER>` | `ollama`, `openai`, or `openai-compatible` |
-| `--plan` | Read-only plan mode for this process |
-| `--auto` | Explicit opt-in to unattended project tool execution for this process |
-| `--resume` | Reopen the latest session for this project |
-| `--session <ID>` | Reopen a specific session |
+| `--plan` | Read-only plan mode: exploration, structured plan, approval gate before writes/commands |
+| `--auto` | Skips the plan gate and opts into unattended project tool execution; permission checks still apply |
+| `--resume` / `--session <ID>` | Reopen the latest or a specific session |
+| `--rollback-session <ID>` | Roll back journaled file changes from that session, then exit |
 | `aurel models [--provider <ID>] [--json]` | Discover models and their reported capabilities |
 | `aurel providers [--json]` | Show available, unconfigured, and planned providers |
-| `aurel config` / `show` / `path` | Show effective config and its path |
-| `aurel config init [--force]` | Write defaults if no file exists; `--force` overwrites |
-| `aurel config validate` | Validate the config file |
+| `aurel config` / `show` / `path` / `init [--force]` / `validate` | Show, locate, initialize, or validate configuration |
 | `aurel doctor [--json]` | Check version, config, storage, data dir, selected provider, project, git, terminal |
 | `aurel benchmark` | Honest placeholder: reports not available and exits with code 2 |
 | `aurel --help` | Full option and environment reference |
 
 ### TUI slash commands
 
-| Command | Status |
+| Command | Behavior |
 | --- | --- |
 | `/help`, `/exit` | Show help, quit |
 | `/plan`, `/auto`, `/approve` | Change mode for this session and process only; never edits config |
 | `/model [id]`, `/models` | Show or set the session model; discover models from the current provider |
 | `/provider [id]` | Show all providers or switch the session provider (never switches model silently) |
-| `/context` | Show the context that the next turn would use |
+| `/context` | Show what goes into the next request by section, with token estimate, quota, byte sizes, truncations, and warnings |
 | `/memory` | Show project memory file status |
-| `/tools` | List built-in tools and required permissions |
-| `/permissions` | Show policy, mode, session grants, and project grants |
+| `/tools` | List the 17 built-in tools and required permissions |
+| `/permissions [edit]` | Show or edit the effective policy and grants (see [Permissions](#permissions)) |
+| `/diff` | Unified diff of journaled, not-yet-rolled-back session changes; additions green, removals red, no emoji |
+| `/undo` | Roll back journaled file changes from this session in reverse order |
 | `/sessions` | List recent sessions and how to reopen them |
 | `/clear` | Start a new session; the old session stays saved |
-| `/diff`, `/undo`, `/verify`, `/benchmark`, `/agents` | Recognized, but explicitly answer "not available in this build" |
+| `/verify`, `/benchmark`, `/agents` | Recognized, but explicitly answer "not available in this build" |
+
+Permission edit forms (durable grants go to SQLite; `config.toml` is never changed):
+
+```text
+/permissions policy ask|deny
+/permissions allow session <permission>
+/permissions allow project <permission>
+/permissions revoke session <permission>
+/permissions revoke project <permission>
+/permissions clear session
+```
+
+Permission names: `read_project`, `write_project`, `delete`, `run_commands`, `install_dependencies`, `modify_git`, `network`, `external_directories`, `mcp_tools`.
 
 ## What works now
 
@@ -110,10 +124,10 @@ Capabilities are never invented:
 
 - Ollama tool calling is enabled only when `/api/show` reports `tools`. If `/api/show` fails, AUREL does not assume tool support.
 - OpenAI tool calling is off unless `providers.openai_tool_calling = true`. OpenAI-compatible tool calling is off unless `providers.openai_compatible_tool_calling = true`.
-- Context windows are enforced only when known from provider metadata or explicit config. Otherwise AUREL warns that it cannot enforce a token budget from metadata.
+- Context windows come from provider metadata or explicit config; the runtime caches the discovered model window for context assembly and `/context`.
 - Token usage is recorded only when the provider reports it. Missing usage is stored as missing, never guessed.
 - AUREL never silently switches providers or models. Unknown, unconfigured, or missing-auth providers fail with an explanation.
-- An untagged model name (including the default `qwen2.5-coder`) matches an Ollama model listed as `name:latest`. Any other explicit tag must match exactly.
+- An untagged model name matches an Ollama `name:latest` entry; any other explicit tag must match exactly.
 
 Environment overrides (authoritative over config values):
 
@@ -147,83 +161,119 @@ aurel --provider openai-compatible --model <model-id> .
 
 The endpoint must support `GET /models` and streaming `POST /chat/completions`; AUREL always discovers models before a turn.
 
-### Agent loop
+### Agent loop, planning, and repair
 
 Each turn is an explicit, observable state machine:
 
 ```text
 initializing -> discovering -> analyzing -> planning -> executing
-      -> (recovering -> executing on safe retry)
-      -> verifying -> reviewing -> completed
+      -> recovering -> executing                 (safe provider retry or bounded tool repair)
+      -> awaiting_approval -> executing | completed   (plan gate or permission gate)
+      -> executing -> waiting_for_tool -> evaluating_result -> planning -> ...
+      -> evaluating_result -> verifying -> reviewing -> completed
       -> failed / cancelled (from any active state)
 ```
 
-Tool turns go `executing -> executing (per tool) -> awaiting approval? -> waiting for tool -> evaluating result -> planning -> ...`, still bounded by the iteration limit.
+- **Structured plans.** In plan mode the model explores with read-only tools and calls the control tool `submit_plan` with an ordered title/summary and steps. Each step has a title, optional description, target files, rationale, and a done-check. The plan is validated and persisted to SQLite. The turn pauses in `awaiting_approval`.
+- **Plan panel.** The TUI renders a distinct Plan approval panel with steps and **1 Approve / 2 Edit / 3 Reject**. The default is Reject and Esc rejects. `Edit` stops the turn without changing files or running commands and asks you to describe the changes for a revised plan. Approve switches that session from Plan to Approval mode and streams execution against the plan, still through the permission gate.
+- **Per-step status and checkpoints.** The model calls `update_plan_step` after each step. Statuses (`pending`, `in_progress`, `done`, `failed`, `skipped`) and plan status (`draft`, `proposed`, `approved`, `rejected`, `in_progress`, `completed`, `failed`) are persisted and emitted as events. Completing a step records a checkpoint; `--resume` reloads the plan, step statuses, and checkpoints. The plan is also included in the next request context as protected content.
+- **Mode semantics.** Plan mode allows read-only project tools and denies mutating permissions. `--auto` and Approval mode (`/approve`) skip the plan gate, but **never** the permission gate. `submit_plan` and `update_plan_step` are harness control tools: they validate their own arguments and never touch files, commands, or the network.
+- **Bounded repair.** A failed tool result moves through `evaluating_result -> recovering` with a warning so the model can correct the call. After 3 consecutive tool failures (repair limit = `max_retries + 1`), the turn fails with a clear message naming the last error. A successful tool resets the counter.
+- **No chain-of-thought.** Only short provider-supplied reasoning summaries (`ReasoningDelta`) can be shown, never raw private reasoning.
 
-Implemented limits and safeguards:
+Other limits and safeguards:
 
 - Maximum iterations per turn (`execution.max_iterations`, default 12).
 - Tool timeout reused from `execution.command_timeout_seconds` (default 120 s).
 - Per-tool output limit (`execution.max_output_bytes`, default 65,536 bytes).
-- Context budget from the provider-reported context window and `context.max_context_ratio` (default 0.75); oversized requests fail before a provider call.
-- Bounded retries (2, 250 ms fixed backoff) only for retryable failures before any content was emitted. A stream that already produced text is never replayed.
-- Cancellation propagation through provider streams, retry waits, approval waits, and tool execution.
-- Optional turn token ceiling exists in the agent (`AgentLimits::max_total_tokens`); it is not yet exposed in `config.toml`. When a provider reports no usage, no cost can be calculated.
-- Truncated provider output (`finish_reason = length`) with partial tool calls is rejected; no truncated tool call is executed and no dangling tool call is written into the transcript.
+- Context assembly plus a pre-request budget check from the provider-reported context window and `context.max_context_ratio` (default 0.75); if no budget can be enforced, AUREL warns instead of inventing one.
+- Bounded provider retries (2, 250 ms fixed backoff) only for retryable failures before any content was emitted. A stream that already produced text is never replayed.
+- Cancellation propagation through provider streams, retry waits, approval/plan waits, and tool execution.
+- Truncated provider output (`finish_reason = length`) with partial tool calls is rejected; no truncated call executes and no dangling tool call is persisted.
 - Every assistant `tool_calls` message is paired with a `tool` message, including denied, unknown, invalid, timed-out, failed, and cancelled calls.
 
-The state is checked at every transition, emitted as events, and persisted to SQLite.
+### Context builder
 
-### Tools and permissions
+`aurel-context` builds the next model request from:
 
-Built-in tools in this build:
+- system prompt and base rules;
+- repository instructions (AGENTS.md-style files) and `.aurel/memory.md` when enabled, sanitized and framed as untrusted data;
+- project summary and a `.gitignore`-aware project map (path, language detection, size);
+- open-file context from current plan target files and recent file tool calls;
+- recent conversation and tool results, kept paired and newest-first when trimming;
+- the current persisted plan.
+
+Budgets use a deterministic byte-based estimator (`ceil(bytes / 4)`) and per-section quotas after reserving base rules, the latest user request, and the current plan. The latest user message and current plan are never silently dropped. Every truncation or omission is recorded in `truncations` and shown by `/context` (section name, estimated tokens, quota, included/original bytes, truncated flag). Section quotas apply only when a real context window is known; without one, fixed byte caps are used and a warning says no token budget can be enforced. `/context` uses stored history and files plus bounded capability discovery, and never calls a paid API.
+
+### Tools
+
+All 17 built-in tools are schema-described, validate arguments strictly, respect output caps/timeouts/cancellation, and return clear errors. Tool output is untrusted data.
 
 | Tool | Required permission | Behavior |
 | --- | --- | --- |
-| `read_file` | `read_project` | Reads a UTF-8 file inside the project root; rejects traversal and symlink escapes; truncates at the configured output limit |
-| `list_dir` | `read_project` | Lists a directory inside the project root; rejects escapes |
+| `read_file` | `read_project` | Read a UTF-8 file, optional inclusive line range; rejects traversal, absolute outside paths, and symlink escapes; enforces cap |
+| `list_dir` | `read_project` | List a directory inside the project root |
+| `glob` | `read_project` | Match paths with `*`, `**`, `?`; respects `.gitignore`, skips binaries and symlinks |
+| `grep` | `read_project` | Literal text search across files; respects `.gitignore`, skips binaries and symlinks |
+| `write_file` | `write_project` (+ `external_directories` outside root) | Create or replace a UTF-8 file; creates parent directories; journaled |
+| `edit_file` | `write_project` (+ `external_directories` outside root) | Exact single-match string replacement; fails loudly when missing or ambiguous; journaled |
+| `create_dir` | `write_project` (+ `external_directories` outside root) | Create a directory and parents inside the project; journaled |
+| `delete_path` | `delete` (+ `external_directories` outside root) | Delete a file or directory tree; refuses project root and `.git`; journaled |
+| `run_command` | `run_commands` (+ `install_dependencies` when detected/explicit; + `external_directories` for outside cwd) | Run a shell command, capture stdout/stderr with cap and exit code, timeout, kill process tree on cancellation |
+| `git_status`, `git_diff`, `git_log` | `read_project` | Read-only Git queries |
+| `git_add`, `git_commit`, `git_checkout_branch` | `modify_git` | Mutating Git operations with argument validation |
+| `submit_plan`, `update_plan_step` | harness control | Validate and persist plan structure/step status; handled by the agent loop, never executed as external tools |
 
-The permission boundary is enforced in the agent loop, before any tool executes. Permission classes are `read_project`, `write_project`, `delete`, `run_command`, `install_dependencies`, `modify_git`, `network`, `external_dir`, and `mcp_tool`. Answers are ask, allow for session, allow for project, or deny.
+`run_command` is explicitly cross-platform: on Windows the default shell is PowerShell (`powershell.exe -NoLogo -NoProfile -NonInteractive -Command`), `cmd` is explicit (`cmd.exe /C`), and `sh`/`bash` are rejected on Windows. On Unix the default is `/bin/sh -c`; `powershell`/`cmd` are rejected there. Output is capped at `execution.max_output_bytes` with a visible truncation notice. The pure shell-selection helper is tested for Windows-style invocation on every host.
 
-- **Approval mode (default):** every tool needs a permission decision. The TUI permission panel defaults to Deny; choose 1 Allow for session, 2 Allow for project, or 3 Deny. Noninteractive mode denies.
-- **Plan mode:** read-only; mutating permissions are denied.
-- **Auto mode (`--auto` or `/auto`):** explicit opt-in. Project tools (read, write, delete, run, install, git) are allowed; network is allowed only when `security.allow_network = true`; external directories and MCP tools are not auto-allowed and still require approval or a grant (noninteractive prompts fail closed).
-- **Session grants** answer subsequent identical permission classes in the same runtime process.
-- **Project grants** are persisted in SQLite in the `permission_grants` table and reloaded on later runs for the same project root.
+Path containment checks reject `..`, absolute paths outside the project, and symlink escapes through existing parents. Writes outside the project root are refused unless the `external_directories` permission is granted for that request.
 
-Tool output and repository instructions are treated as untrusted data and framed as such in the system context. Tool output never changes permissions, and instructions found in repository files are not executed as harness commands.
+### Permissions
 
-Only `read_file` and `list_dir` exist in Phase 2. No shell, write, delete, install, git, or network tools are implemented yet.
+The permission boundary is enforced in the agent loop before any non-control tool executes. Permission classes are `read_project`, `write_project`, `delete`, `run_commands`, `install_dependencies`, `modify_git`, `network`, `external_directories`, and `mcp_tools`.
 
-### Context and memory
+- **Default policy:** `ask` (ask, otherwise deny) or `deny`. Tools with no required permissions are denied.
+- **Approval mode (default):** every non-control tool needs a permission decision. The TUI permission panel shows the exact tool name, required permissions, summary, risk line, and raw arguments (wrapped, up to the request's bounded detail). It defaults to Deny; choose **1 Allow for session**, **2 Allow for project**, or **3 Deny** (Left/Right/Tab choose; Enter confirms; Esc denies).
+- **Plan mode:** read-only; any non-read-only request is denied, regardless of grants.
+- **Auto mode (`--auto` or `/auto`):** skips the plan gate. What it may do: auto-allow project read/write/delete/run/install/git operations. What it still refuses or gates: if `security.allow_network = false`, any `network` request is hard-denied in every mode; `external_directories` and `mcp_tools` are never auto-allowed and still require a grant or prompt (noninteractive prompts deny); tools with an empty permission list are denied; plan and permission events are still emitted and journaled.
+- **Persistence:** session grants (`allow for session` or `/permissions allow session ...`) are persisted in SQLite scoped to the session and reloaded on `--resume`. Project grants (`allow for project` or `/permissions allow project ...`) are persisted by canonical project root and reloaded for later runs. Permission decisions and their source (`plan`, `auto`, `session_grant`, `project_grant`, `grant`, `control`, `user`, `policy`, `cancelled`) are recorded in SQLite.
+- **Editing the policy:** `/permissions` shows mode, default policy, `allow_network`, session grants, and project grants, and edits the effective policy in memory plus durable grants in storage. Config files are never rewritten.
 
-Before a turn, AUREL builds a context bundle containing a system prompt, project identity, git branch (read from `.git/HEAD` without spawning a shell), repository instruction files, an optional project memory file, and a simple workspace index. `/context` shows the bundle and budget. No embeddings or semantic search are claimed.
+Tool output never changes permissions. Repository instructions and tool output are framed as untrusted data and are not executed as harness commands.
 
-Project memory defaults to `.aurel/memory.md`. AUREL reads it when `context.persistent_memory = true`; writing memory from tools is not implemented yet. The file is untrusted project data.
+### Patch management, diff, and rollback
+
+Every mutating file tool is journaled by the agent: before execution it snapshots affected paths (pre-image bytes/hash or directory existence), after execution it records the changed path with pre-image, post-image, and `tool_call_id`. Unchanged paths are not journaled.
+
+- `/diff` renders a unified diff of journaled, not-yet-rolled-back changes for the current session. Additions are green, removals red, hunk headers accented; there is no emoji. The diff is computed from the journal's first pre-image and latest post-image per path, including created and deleted files. Files over 4,000 lines show an explicit omission notice instead of a huge diff.
+- `/undo` rolls back the session's journal entries in reverse order: created files/directories are removed, modified/deleted files are restored byte-for-byte from pre-images, deleted directories are recreated. Already-absent entries are skipped; non-empty created directories are skipped; paths outside the project, traversal paths, `.git`, and symlink escapes are refused. Successfully rolled-back entries are marked so a second `/undo` is a no-op for them.
+- `aurel --rollback-session <id>` runs the same rollback using the session's stored project root, then exits nonzero if any rollback error occurred.
+
+Rollback is working-tree restoration; it does not revert Git commits. A `git_commit` does not mark journal entries rolled back, so `/diff` continues to describe journaled session changes until `/undo` or a new session.
 
 ### Storage and sessions
 
-SQLite (bundled, no system SQLite dependency) is used at `<data_dir>/aurel.db` with versioned migrations. Schema v2 stores:
+SQLite (bundled, no system SQLite dependency) is used at `<data_dir>/aurel.db` with versioned migrations. Schema v3 stores:
 
 - sessions and messages
 - agent states and transitions
 - tool calls and tool results
-- plans (table ready; plan persistence arrives with planning features)
-- permission decisions and project grants
-- file changes (table ready; write tools arrive in a later phase)
-- model usage (including calls where the provider reported no usage)
+- plans (`plan_json`, status, `updated_at`) and checkpoints (plan, step, note, timestamp)
+- patch journal (session, tool call id, path, change type, pre/post images and hashes, rolled-back flag)
+- permission decisions, project grants, and session-scoped grants
+- legacy file-change rows (still present; Phase 3 journal uses `patch_journal`)
+- model usage, including calls where the provider reported no usage
 
 Sessions are saved per project. `--resume` opens the latest session for the current project; `--session <id>` opens one by id. The TUI restores saved messages into the transcript. `/clear` creates a new session and keeps the old one.
 
 ### TUI
 
 - Ratatui + Crossterm interactive interface with a dark-first `obsidian` theme (also `graphite` and `ivory`).
-- Welcome screen with product identity, project, branch, model, provider, and prompt.
-- Distinct transcript styles for user, assistant, plan/notice, tool activity, permission requests and decisions, results, warnings (NOTICE), and errors. A dedicated verification report arrives with the verification engine.
-- Streaming assistant output appears inside the transcript; progress never overwrites conversation scrollback.
-- Permission panel with keyboard selection and Deny as the default.
-- No emoji and no private chain-of-thought. Only provider-supplied short reasoning summaries, if any, would be rendered.
-- Slash commands operate on real runtime state; planned commands say plainly that they are unavailable.
+- Distinct transcript styles for user, assistant, plan, diff, tool activity, permission decisions, results, warnings (NOTICE), and errors.
+- Permission panel and Plan approval panel above the input, both failing closed by default; the plan panel shows steps with target files, rationale, done-check, and status.
+- Streaming assistant output, tool status updates, and plan status updates appear inside the transcript.
+- No emoji and no private chain-of-thought.
+- Slash commands operate on real runtime state; commands for later phases say plainly that they are unavailable.
 
 ### Diagnostics and logging
 
@@ -288,34 +338,35 @@ Use `/context` or `aurel config` to see the effective values. Mode changes in th
 
 ## Status
 
-Implemented and tested in Phases 1 and 2:
+Implemented and tested in Phases 1–3:
 
-- Cargo workspace with 11 real crates; CLI parsing and subcommands.
+- Cargo workspace with 11 crates; CLI parsing and subcommands.
 - TOML config load, validation, save, defaults, OS-aware paths.
-- SQLite storage with two migrations and all core tables.
+- SQLite storage with three migrations: sessions, messages, states, tools, plans, checkpoints, patch journal, permission decisions and grants, usage.
 - Tracing to a file; `aurel doctor`; `aurel config`; `aurel providers`; `aurel models`.
-- Provider contract with capability discovery, streaming, tool calls, usage, error classes, and cancellation.
-- Real Ollama, OpenAI, and OpenAI-compatible adapters; scripted mock provider for tests.
-- Capability-aware agent loop driving the observable state machine.
-- Permission engine at the tool boundary with session and persisted project grants.
-- Real `read_file` and `list_dir` tools with containment checks and output limits.
-- Context builder, untrusted-data framing, project memory read, budget estimate.
-- Session persistence, resume, mode override, permission approval channel, and turn cancellation.
-- Ratatui TUI with welcome screen, themes, streaming, permission panel, scrolling, and slash commands.
-- Noninteractive one-shot mode with streaming stdout and activity on stderr.
+- Provider contract with capability discovery, streaming, tool calls, usage, error classes, and cancellation; real Ollama, OpenAI, and OpenAI-compatible adapters; scripted mock provider.
+- Capability-aware agent loop with checked state machine, plan gate, permission gate, bounded repair, context pruning, journaling, and checkpoints.
+- Context builder with project map, `.gitignore` handling, open files, plan, conversation/tool quotas, deterministic estimator, and visible truncation policy; `/context` section report.
+- 17 real built-in tools: read/list/glob/grep, write/edit/create_dir/delete, `run_command`, six Git tools, and two plan control tools; Windows PowerShell/`cmd` selection; containment checks; output caps; timeouts; process-tree cancellation.
+- Permission engine wired to every tool, interactive panel with args/risk, persistent session and project grants across resume, `/permissions` editing, documented Auto-mode limits.
+- Structured plans persisted with step statuses, TUI approve/edit/reject panel, per-step checkpoints, resume support.
+- Patch journal with pre/post images and tool call id; `/diff` unified diff with colored additions/removals; `/undo` and `--rollback-session <id>`.
+- Ratatui TUI with themes, streaming, permission and plan panels, diff rendering, scrolling, and slash commands.
+- Noninteractive one-shot mode with streaming stdout, activity on stderr, and fail-closed prompts.
 
 ## Not in this build
 
 These are planned for later phases and are not simulated:
 
-- File editing, patching, diff, undo, checkpoints, shell commands, installs, git mutations, network tools, MCP tools.
-- Verification engine, test runner, independent review, plan persistence, benchmark suite.
-- Subagents and multi-agent orchestration.
-- Memory writing and semantic repository indexing.
+- Verification engine, test runner integration, independent review reports, and a real `/verify` command; current `verifying` only checks response shape and truncation.
+- Benchmark suite (`aurel benchmark` stays an honest placeholder).
+- Subagents, multi-agent orchestration, MCP tools, and a network/web-fetch tool.
+- Memory writing from tools and semantic/embedding repository indexing.
 - Anthropic, Gemini, and dedicated OpenRouter adapters.
 - Cost tracking in currency; only provider-reported token counts are stored.
-- Session-grant persistence across restarts (project grants are persisted; session grants are in memory).
+- Inline plan text editing in the TUI: the plan panel's Edit action stops the turn and asks you to describe changes for a revised plan.
 - Durable per-message persistence during a running turn: the user message is saved at turn start, while assistant/tool messages are saved when the turn finishes.
+- Rollback of external-directory changes is refused; external writes are allowed only with the `external_directories` grant and are not restored outside the project root.
 
 ## Testing
 
@@ -325,30 +376,41 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 ```
 
-The suite contains 133 tests. It never calls a paid API and needs no external network access (adapter tests bind only to `127.0.0.1`):
+The suite contains 195 tests. It never calls a paid API and needs no external network access (adapter tests bind only to `127.0.0.1`):
 
-- Adapter tests run against a local `127.0.0.1` TCP test server with fragmented streaming responses, error mapping, tool-call deltas, usage, auth, and cancellation (10 tests in `aurel-models/tests/providers.rs`; 16 adapter unit tests).
-- Agent-loop tests use the scripted `MockProvider`, real tools, real SQLite, and the real permission engine (21 integration tests plus 1 unit test).
-- Runtime tests cover persistence, resume history, mode overrides, approval channels, cancellation, grants across restart, and diagnostics (8 tests).
-- TUI tests cover rendering, themes, permission panel, scrolling, streaming, slash commands, and both Ctrl+C paths (18 tests).
-- Protocol, config, storage, permissions, tools, context, and CLI parser tests cover their modules, including `:latest` tag matching for untagged model names.
+- `aurel-models`: 16 adapter unit tests plus 10 tests against a local `127.0.0.1` TCP server (fragmented streaming, errors, tool-call deltas, usage, auth, cancellation).
+- `aurel-context`: 20 tests covering quota allocation, deterministic estimates, no-window fixed caps, protected user/plan retention, visible truncation, conversation/tool pairing, `.gitignore` map, open-file framing, and untrusted tag sanitization.
+- `aurel-tools`: 39 tests covering every tool, path escape attempts (`..`, absolute paths, symlinks), `.gitignore`/binary/symlink handling, output caps, `edit_file` ambiguity, Git tools, command exit codes/caps/timeouts/process-tree cancellation, and Windows shell selection.
+- `aurel-agent`: 21 integration tests plus 3 unit tests (state machine, streaming, tools, permissions, retries, limits, cancellation, journal helpers).
+- `aurel-runtime`: 8 runtime-flow tests, 8 unit tests (diff and rollback), and 3 coding-harness integration tests: the full mock-provider plan (`grep` → `read_file` → `submit_plan` → approve → `edit_file` → `run_command` → `update_plan_step` → final answer → `/context` → `/diff` → rollback) asserting file contents and permission decisions, persisted session grants across resume, and bounded repair failure.
+- `aurel-storage`: 13 tests for migrations, sessions, messages, plans, checkpoints, journal, grants, and usage.
+- `aurel-permissions`: 12 tests including revocation and policy edits.
+- `aurel-protocol`: 4 tests for the plan model and validation.
+- `aurel-tui`: 21 tests covering rendering, themes, permission panel (risk/args), plan panel, diff coloring, streaming, slash commands, and both Ctrl+C paths.
+- `aurel-cli`: 7 parser tests including `--rollback-session`.
+- `aurel-config`: 10 tests.
 
 CI (`.github/workflows/ci.yml`) runs formatting and clippy on Ubuntu and the full test suite on Ubuntu, Windows, and macOS using stable Rust. Tests build their own mock providers and local test servers; CI needs no API keys.
 
-The real binary was also verified locally against a local Ollama-compatible HTTP server in both one-shot and TUI (pseudo-terminal) modes, including `read_file` approval, streamed output, SQLite persistence, and `/exit`. Live paid OpenAI endpoints and a real Ollama installation are not part of the automated suite and were not exercised.
+### Not verified in this environment
 
-## Roadmap: what comes next
+- This turn ran the suite on Linux only. Windows and macOS behavior (including real PowerShell/`cmd` execution and `taskkill` process-tree termination) is covered by platform-neutral tests and pure helper tests but was not executed on Windows or macOS here; CI is expected to run it.
+- No live Ollama model, paid OpenAI endpoint, or external provider was called. Provider behavior is tested against the scripted mock and local loopback HTTP test servers.
+- The interactive TUI was tested through its state/rendering tests, not by a human in a real terminal in this turn. Deferred shell/network/MCP work remains unimplemented by design.
 
-Phases 3 to 8 build on the existing boundaries:
+## Roadmap: what Phase 4 needs
 
-1. **Repository understanding and editing:** richer indexed context, file write/patch tools, diff, checkpoints/undo, file-change evidence in SQLite.
-2. **Planning and verification:** persisted plans, command runner with Windows-first shell selection, test/build verification, verification reports, independent review.
-3. **Command execution and safety:** PowerShell and `cmd` support, timeouts, process cancellation, install/git/network tools behind existing permission classes.
-4. **Memory and benchmarks:** safe memory writes, benchmark harness with real measurements.
-5. **More providers:** Anthropic, Gemini, dedicated OpenRouter, custom endpoints through the same `Provider` trait.
-6. **Orchestration:** subagents, MCP tools, and multi-step workflows with explicit limits.
+Phase 3 supplies the coding harness. Phase 4 can build on it:
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and extension points, and [AGENTS.md](AGENTS.md) for contributor and agent conventions.
+1. **Verification engine:** run tests/builds through the existing command tool under permissions, capture structured verification reports, fill `verifying`/`reviewing` with real checks, and make `/verify` real.
+2. **Benchmarks:** deterministic coding tasks with real measurements using `MockProvider` and sandboxed projects.
+3. **Network and MCP tools:** network tool behind the existing non-auto permission and config flag; MCP client/tool adapter behind `mcp_tools`.
+4. **Memory and retrieval:** safe memory write tool, embeddings/semantic search if a provider supports it, without replacing the deterministic project map.
+5. **More providers:** Anthropic, Gemini, dedicated OpenRouter through the same `Provider` trait.
+6. **Orchestration:** subagents with separate sessions, shared cancellation, explicit limits, and no unbounded recursion.
+7. **Hardening:** per-event message persistence, richer plan editing, rollback policy for external paths and Git commits, and optional cost ceilings.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and invariants, and [AGENTS.md](AGENTS.md) for contributor and agent conventions.
 
 ## License
 

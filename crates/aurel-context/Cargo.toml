@@ -8,6 +8,8 @@ license.workspace = true
 
 [dependencies]
 aurel-config = { path = "../aurel-config" }
+aurel-protocol = { path = "../aurel-protocol" }
+aurel-tools = { path = "../aurel-tools" }
 serde.workspace = true
 
 [dev-dependencies]

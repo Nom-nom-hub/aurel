@@ -1,12 +1,18 @@
 //! Stateful TUI application and event loop.
 
 use crate::theme::Theme;
-use crate::ui::{render, ItemKind, PermissionView, TranscriptItem, UiState};
-use aurel_agent::{ApprovalHandler, ApprovalPrompt, ChannelApprovalHandler};
-use aurel_protocol::{
-    AgentEvent, AgentState, ExecutionMode, PermissionDecision, PermissionRequest, Role, TokenUsage,
+use crate::ui::{render, ItemKind, PermissionView, PlanView, TranscriptItem, UiState};
+use aurel_agent::{
+    ApprovalHandler, ApprovalPrompt, ChannelApprovalHandler, ChannelPlanApprovalHandler,
+    PlanApprovalHandler, PlanApprovalPrompt,
 };
-use aurel_runtime::{ProjectInfo, Runtime, RuntimeError, TurnRequest, TurnResult};
+use aurel_protocol::{
+    AgentEvent, AgentState, DefaultPolicy, ExecutionMode, PermissionClass, PermissionDecision,
+    PermissionRequest, Plan, PlanDecision, Role, TokenUsage,
+};
+use aurel_runtime::{
+    PermissionEdit, PermissionSummary, ProjectInfo, Runtime, RuntimeError, TurnRequest, TurnResult,
+};
 use aurel_storage::StoredMessage;
 use aurel_tools::ToolRegistry;
 use crossterm::event::{
@@ -52,6 +58,7 @@ struct ActiveTurn {
     assistant_index: Option<usize>,
     summary_index: Option<usize>,
     last_tool_index: Option<usize>,
+    plan_index: Option<usize>,
     cancel_requested: bool,
 }
 
@@ -61,10 +68,17 @@ struct PendingPermission {
     responder: oneshot::Sender<PermissionDecision>,
 }
 
+struct PendingPlan {
+    plan: Plan,
+    selected: usize,
+    responder: oneshot::Sender<PlanDecision>,
+}
+
 enum Wake {
     Input(Option<Result<Event, io::Error>>),
     Agent(Option<AgentEvent>),
     Approval(Option<ApprovalPrompt>),
+    Plan(Option<PlanApprovalPrompt>),
 }
 
 enum PermissionAction {
@@ -95,8 +109,11 @@ pub struct App {
     project: ProjectInfo,
     approval_handler: Arc<dyn ApprovalHandler>,
     approval_rx: mpsc::UnboundedReceiver<ApprovalPrompt>,
+    plan_approval_handler: Arc<dyn PlanApprovalHandler>,
+    plan_rx: mpsc::UnboundedReceiver<PlanApprovalPrompt>,
     active: Option<ActiveTurn>,
     pending_permission: Option<PendingPermission>,
+    pending_plan: Option<PendingPlan>,
     input_history: Vec<String>,
     history_pos: Option<usize>,
 }
@@ -146,6 +163,7 @@ impl App {
         }
 
         let (approval_handler, approval_rx) = ChannelApprovalHandler::channel();
+        let (plan_approval_handler, plan_rx) = ChannelPlanApprovalHandler::channel();
         Ok(Self {
             runtime,
             ui,
@@ -156,8 +174,11 @@ impl App {
             project,
             approval_handler: Arc::new(approval_handler),
             approval_rx,
+            plan_approval_handler: Arc::new(plan_approval_handler),
+            plan_rx,
             active: None,
             pending_permission: None,
+            pending_plan: None,
             input_history: Vec::new(),
             history_pos: None,
         })
@@ -179,11 +200,13 @@ impl App {
                     event = events.next() => Wake::Input(event),
                     event = active.events.recv() => Wake::Agent(event),
                     prompt = self.approval_rx.recv() => Wake::Approval(prompt),
+                    plan_prompt = self.plan_rx.recv() => Wake::Plan(plan_prompt),
                 }
             } else {
                 tokio::select! {
                     event = events.next() => Wake::Input(event),
                     prompt = self.approval_rx.recv() => Wake::Approval(prompt),
+                    plan_prompt = self.plan_rx.recv() => Wake::Plan(plan_prompt),
                 }
             };
             match wake {
@@ -196,6 +219,8 @@ impl App {
                 Wake::Agent(None) => self.finish_active_turn().await,
                 Wake::Approval(Some(prompt)) => self.receive_approval_prompt(prompt),
                 Wake::Approval(None) => {}
+                Wake::Plan(Some(prompt)) => self.receive_plan_prompt(prompt),
+                Wake::Plan(None) => {}
             }
         }
         Ok(())
@@ -212,6 +237,10 @@ impl App {
         }
         if self.pending_permission.is_some() {
             self.handle_permission_key(key);
+            return;
+        }
+        if self.pending_plan.is_some() {
+            self.handle_plan_key(key);
             return;
         }
         if ctrl
@@ -246,7 +275,7 @@ impl App {
     }
 
     fn handle_paste(&mut self, text: &str) {
-        if self.pending_permission.is_some() {
+        if self.pending_permission.is_some() || self.pending_plan.is_some() {
             return;
         }
         let single_line: String = text
@@ -284,6 +313,8 @@ impl App {
                 active.cancel_requested = true;
                 self.pending_permission = None;
                 self.ui.permission = None;
+                self.pending_plan = None;
+                self.ui.plan = None;
                 self.add_system(
                     "CANCEL",
                     "Cancellation requested. Waiting for the provider or tool to stop...",
@@ -368,6 +399,79 @@ impl App {
             responder: prompt.responder,
         });
         self.sync_permission_view();
+    }
+
+    fn handle_plan_key(&mut self, key: KeyEvent) {
+        let action = {
+            let Some(pending) = self.pending_plan.as_ref() else {
+                return;
+            };
+            match key.code {
+                KeyCode::Left | KeyCode::Up => PermissionAction::Move(if pending.selected == 0 {
+                    2
+                } else {
+                    pending.selected - 1
+                }),
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
+                    PermissionAction::Move((pending.selected + 1) % 3)
+                }
+                KeyCode::Char('1') => PermissionAction::Confirm(Some(0)),
+                KeyCode::Char('2') => PermissionAction::Confirm(Some(1)),
+                KeyCode::Char('3') => PermissionAction::Confirm(Some(2)),
+                KeyCode::Enter => PermissionAction::Confirm(None),
+                KeyCode::Esc => PermissionAction::Confirm(Some(2)),
+                _ => return,
+            }
+        };
+        match action {
+            PermissionAction::Move(index) => {
+                if let Some(pending) = self.pending_plan.as_mut() {
+                    pending.selected = index;
+                }
+                self.sync_plan_view();
+            }
+            PermissionAction::Confirm(index) => {
+                if let (Some(pending), Some(index)) = (self.pending_plan.as_mut(), index) {
+                    pending.selected = index;
+                }
+                self.confirm_plan();
+            }
+        }
+    }
+
+    fn confirm_plan(&mut self) {
+        let Some(pending) = self.pending_plan.take() else {
+            return;
+        };
+        let decision = match pending.selected {
+            0 => PlanDecision::Approve,
+            1 => PlanDecision::Edit,
+            _ => PlanDecision::Reject,
+        };
+        let _ = pending.responder.send(decision);
+        self.ui.plan = None;
+    }
+
+    fn sync_plan_view(&mut self) {
+        self.ui.plan = self
+            .pending_plan
+            .as_ref()
+            .map(|pending| PlanView::from_plan(&pending.plan, pending.selected));
+    }
+
+    fn receive_plan_prompt(&mut self, prompt: PlanApprovalPrompt) {
+        if self.active.is_none() || self.pending_permission.is_some() || self.pending_plan.is_some()
+        {
+            // No active turn or another prompt is open: fail closed.
+            let _ = prompt.responder.send(PlanDecision::Reject);
+            return;
+        }
+        self.pending_plan = Some(PendingPlan {
+            plan: prompt.plan,
+            selected: 2,
+            responder: prompt.responder,
+        });
+        self.sync_plan_view();
     }
 
     fn handle_agent_event(&mut self, event: AgentEvent) {
@@ -522,6 +626,70 @@ impl App {
                     .items
                     .push(TranscriptItem::new(ItemKind::Warning, None, message));
             }
+            AgentEvent::PlanProposed { plan } => {
+                if let Some(active) = self.active.as_mut() {
+                    if let Some(index) = active.assistant_index.take() {
+                        if let Some(item) = self.ui.items.get_mut(index) {
+                            item.streaming = false;
+                        }
+                    }
+                    active.summary_index = None;
+                }
+                let index = self.ui.items.len();
+                self.ui.items.push(TranscriptItem::new(
+                    ItemKind::Plan,
+                    Some(plan.title.clone()),
+                    plan.render_text(),
+                ));
+                if let Some(active) = self.active.as_mut() {
+                    active.plan_index = Some(index);
+                }
+            }
+            AgentEvent::PlanUpdated { plan } => {
+                let updated = self
+                    .active
+                    .as_ref()
+                    .and_then(|active| active.plan_index)
+                    .and_then(|index| self.ui.items.get_mut(index))
+                    .filter(|item| item.kind == ItemKind::Plan)
+                    .map(|item| {
+                        item.title = Some(plan.title.clone());
+                        item.body = plan.render_text();
+                    })
+                    .is_some();
+                if !updated {
+                    let index = self.ui.items.len();
+                    self.ui.items.push(TranscriptItem::new(
+                        ItemKind::Plan,
+                        Some(plan.title.clone()),
+                        plan.render_text(),
+                    ));
+                    if let Some(active) = self.active.as_mut() {
+                        active.plan_index = Some(index);
+                    }
+                }
+            }
+            AgentEvent::PlanDecided { decision, source } => {
+                if decision == PlanDecision::Approve {
+                    // Approving a plan switches the session's engine from Plan
+                    // to Approval mode so execution still passes the permission gate.
+                    self.ui.mode = ExecutionMode::Approval;
+                }
+                let label = match decision {
+                    PlanDecision::Approve => {
+                        "approved; execution continues through the permission gate"
+                    }
+                    PlanDecision::Edit => {
+                        "edit requested; execution stopped so you can describe changes"
+                    }
+                    PlanDecision::Reject => "rejected; no changes were made",
+                };
+                self.ui.items.push(TranscriptItem::new(
+                    ItemKind::System,
+                    Some("PLAN".into()),
+                    format!("{label} (source: {source})"),
+                ));
+            }
         }
     }
 
@@ -534,6 +702,8 @@ impl App {
         }
         self.pending_permission = None;
         self.ui.permission = None;
+        self.pending_plan = None;
+        self.ui.plan = None;
         self.ui.turn_active = false;
         match active.task.await {
             Ok(result) => {
@@ -736,7 +906,11 @@ impl App {
         };
         match self
             .runtime
-            .start_turn(request, self.approval_handler.clone())
+            .start_turn_with_plan_approval(
+                request,
+                self.approval_handler.clone(),
+                self.plan_approval_handler.clone(),
+            )
             .await
         {
             Ok(handle) => {
@@ -747,6 +921,7 @@ impl App {
                     assistant_index: None,
                     summary_index: None,
                     last_tool_index: None,
+                    plan_index: None,
                     cancel_requested: false,
                 });
             }
@@ -872,53 +1047,53 @@ impl App {
             "/plan" => self.switch_mode(ExecutionMode::Plan).await,
             "/auto" => self.switch_mode(ExecutionMode::Auto).await,
             "/approve" => self.switch_mode(ExecutionMode::Approval).await,
-            "/context" => match self.runtime.context_preview(&self.session_id) {
-                Ok(bundle) => {
-                    let instructions = if bundle.instructions_files.is_empty() {
-                        "(none found)".to_string()
-                    } else {
-                        bundle.instructions_files.join(", ")
-                    };
-                    let budget = bundle
+            "/context" => match self.runtime.context_overview(&self.session_id).await {
+                Ok(assembled) => {
+                    let budget = assembled
                         .budget_tokens
                         .map(|b| format!("{b} tokens"))
                         .unwrap_or_else(|| "unknown until the provider reports a context window".into());
-                    let window = bundle
+                    let window = assembled
                         .context_window
                         .map(|w| format!("{w} tokens"))
                         .unwrap_or_else(|| "not reported yet for this provider".into());
-                    let indexed = if self.runtime.config().context.indexing {
-                        format!(
-                            "{} file(s) listed{}",
-                            bundle.indexed_files.len(),
-                            if bundle.indexed_truncated { " (truncated)" } else { "" }
-                        )
-                    } else {
-                        "disabled by config".into()
-                    };
-                    let memory = bundle
-                        .memory_file
-                        .clone()
-                        .unwrap_or_else(|| "(no file; edit .aurel/memory.md to add notes)".into());
                     let mut body = format!(
-                        "project: {} ({})\nbranch: {}\nmodel context window: {}\nactive budget: {}\nsystem context estimate: ~{} tokens (excludes conversation history)\ninstructions: {}\nmemory file: {}\nindexed files: {}",
-                        bundle.project_name,
-                        bundle.project_root,
-                        bundle.branch,
+                        "project: {} ({})\nbranch: {}\nmodel context window: {}\nactive budget: {}\nnext request estimate: ~{} tokens (sections below)\nsections:\n",
+                        self.project.name,
+                        self.project.root,
+                        self.project.branch,
                         window,
                         budget,
-                        bundle.estimated_tokens,
-                        instructions,
-                        memory,
-                        indexed
+                        assembled.estimated_tokens
                     );
-                    if !bundle.warnings.is_empty() {
-                        body.push_str("\nwarnings:\n");
-                        for warning in &bundle.warnings {
+                    for section in &assembled.sections {
+                        let quota = section
+                            .quota_tokens
+                            .map(|q| format!("{q} tokens"))
+                            .unwrap_or_else(|| "fixed cap".into());
+                        body.push_str(&format!(
+                            "  {:<12} ~{} tokens  bytes {}/{}  quota: {}{}\n",
+                            section.kind.as_str(),
+                            section.estimated_tokens,
+                            section.included_bytes,
+                            section.original_bytes,
+                            quota,
+                            if section.truncated { "  [truncated]" } else { "" }
+                        ));
+                    }
+                    if !assembled.truncations.is_empty() {
+                        body.push_str("truncations:\n");
+                        for line in &assembled.truncations {
+                            body.push_str(&format!("  - {line}\n"));
+                        }
+                    }
+                    if !assembled.warnings.is_empty() {
+                        body.push_str("warnings:\n");
+                        for warning in &assembled.warnings {
                             body.push_str(&format!("  - {warning}\n"));
                         }
                     }
-                    self.add_system("CONTEXT", body);
+                    self.add_system("CONTEXT", body.trim_end().to_string());
                 }
                 Err(err) => self.add_error(format!("/context failed: {err}")),
             },
@@ -959,29 +1134,41 @@ impl App {
                     format!("Built-in tools in this build:\n{body}\n\nAll tool output is treated as untrusted data."),
                 );
             }
-            "/permissions" => match self.runtime.permission_summary(&self.session_id).await {
-                Ok(summary) => {
-                    let list = |items: &[aurel_protocol::PermissionClass]| {
-                        if items.is_empty() {
-                            "(none)".to_string()
-                        } else {
-                            items.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")
+            "/permissions" => {
+                let edit = match parse_permission_edit(arg) {
+                    Ok(edit) => edit,
+                    Err(err) => {
+                        self.add_error(format!("/permissions: {err}"));
+                        return;
+                    }
+                };
+                match edit {
+                    None => match self.runtime.permission_summary(&self.session_id).await {
+                        Ok(summary) => self.add_system(
+                            "PERMISSIONS",
+                            format!("{}\n\nEdit forms:\n  /permissions policy ask|deny\n  /permissions allow session <permission>\n  /permissions allow project <permission>\n  /permissions revoke session <permission>\n  /permissions revoke project <permission>\n  /permissions clear session\n\nPermissions: read_project, write_project, delete, run_commands, install_dependencies, modify_git, network, external_directories, mcp_tools. Edits affect this session and durable grants in storage, never config.toml.",
+                            permission_summary_text(&summary)
+                        )),
+                        Err(err) => self.add_error(format!("/permissions failed: {err}")),
+                    },
+                    Some(edit) => {
+                        match self
+                            .runtime
+                            .apply_permission_edit(&self.session_id, edit)
+                            .await
+                        {
+                            Ok(summary) => self.add_system(
+                                "PERMISSIONS",
+                                format!(
+                                    "Permission policy updated.\n\n{}",
+                                    permission_summary_text(&summary)
+                                ),
+                            ),
+                            Err(err) => self.add_error(format!("/permissions failed: {err}")),
                         }
-                    };
-                    self.add_system(
-                        "PERMISSIONS",
-                        format!(
-                            "mode: {}\ndefault_policy: {}\nallow_network: {}\nsession grants: {}\nproject grants: {}\n\nTools are denied by default. Answers at a prompt are: allow for session, allow for project, or deny.",
-                            summary.mode.as_str(),
-                            summary.default_policy,
-                            summary.allow_network,
-                            list(&summary.session_grants),
-                            list(&summary.project_grants)
-                        ),
-                    );
+                    }
                 }
-                Err(err) => self.add_error(format!("/permissions failed: {err}")),
-            },
+            }
             "/sessions" => match self.runtime.list_sessions(10) {
                 Ok(sessions) => {
                     let mut lines = vec!["Reopen a session with `aurel --session <id>` or `aurel --resume`.".to_string()];
@@ -1014,6 +1201,7 @@ impl App {
                         self.ui.state = AgentState::Initializing;
                         self.ui.turn_active = false;
                         self.ui.permission = None;
+                        self.ui.plan = None;
                         self.ui.scroll_from_bottom = 0;
                         self.ui.provider = session.provider.clone();
                         self.ui.model = session.model.clone();
@@ -1038,14 +1226,25 @@ impl App {
                     Err(err) => self.add_error(format!("/clear failed: {err}")),
                 }
             }
-            "/diff" => self.add_system(
-                "NOT AVAILABLE",
-                "/diff is planned for a later phase. Patch tracking is not implemented in this build.",
-            ),
-            "/undo" => self.add_system(
-                "NOT AVAILABLE",
-                "/undo is planned for a later phase. Patch checkpoints are not implemented in this build.",
-            ),
+            "/diff" => match self.runtime.session_diff(&self.session_id) {
+                Ok(diff) if diff.files.is_empty() => self.add_system(
+                    "DIFF",
+                    "No journaled session changes to show. File mutations made through tools are tracked here until rolled back with /undo.",
+                ),
+                Ok(diff) => {
+                    self.ui.items.push(TranscriptItem::new(
+                        ItemKind::Diff,
+                        Some(format!("{} file(s)", diff.files.len())),
+                        diff.unified,
+                    ));
+                    self.ui.scroll_from_bottom = 0;
+                }
+                Err(err) => self.add_error(format!("/diff failed: {err}")),
+            },
+            "/undo" => match self.runtime.rollback_session(&self.session_id) {
+                Ok(report) => self.add_system("ROLLBACK", report.summary()),
+                Err(err) => self.add_error(format!("/undo failed: {err}")),
+            },
             "/verify" => self.add_system(
                 "NOT AVAILABLE",
                 "/verify is planned for a later phase. The verification engine is not implemented in this build; Phase 2 only checks the response shape.",
@@ -1071,13 +1270,13 @@ impl App {
                 self.ui.mode = mode;
                 let explanation = match mode {
                     ExecutionMode::Plan => {
-                        "Execution mode set to plan for this session. Only read-only tools can run; mutating tools are denied."
+                        "Execution mode set to plan for this session. Only read-only tools can run; mutating tools are denied. submit_plan asks for approval in a panel before any write or command."
                     }
                     ExecutionMode::Auto => {
-                        "Execution mode set to auto for this session. Project tools run without prompts; network stays denied unless security.allow_network is true, and external directories or MCP tools still need grants."
+                        "Execution mode set to auto for this session. The plan gate is skipped. Permission checks still apply: project tools run without prompts, but hard-denied operations are refused, network stays denied unless security.allow_network is true, and external directories, MCP tools, and delete require grants or stay denied."
                     }
                     ExecutionMode::Approval => {
-                        "Execution mode set to approval for this session. Tools ask at the permission boundary."
+                        "Execution mode set to approval for this session. The plan gate is skipped; tools still ask at the permission boundary."
                     }
                 };
                 self.add_system("MODE", explanation);
@@ -1226,26 +1425,86 @@ fn help_text() -> String {
     [
         "Available in this build:",
         "  /help            Show this help",
-        "  /plan            Read-only planning mode for this session",
-        "  /auto            Auto mode for this session (explicit opt-in)",
-        "  /approve         Approval mode (default)",
+        "  /plan            Planning mode: read-only exploration, then a plan approval panel",
+        "  /auto            Auto mode: skips the plan gate, permission checks still apply",
+        "  /approve         Approval mode: skips the plan gate, tools still ask for permission",
         "  /model [id]      Show or set the model for this session",
         "  /models          Discover models from the current provider",
         "  /provider [id]   Show providers or switch provider",
-        "  /context         Show the context built for the next turn",
+        "  /context         Show the next request context by section with token and byte sizes",
         "  /memory          Show project memory status",
         "  /tools           List built-in tools and required permissions",
-        "  /permissions     Show permission policy and grants",
+        "  /permissions     Show or edit the effective permission policy (see below)",
+        "  /diff            Unified diff of journaled session changes (colored + and - lines)",
+        "  /undo            Roll back journaled file changes from this session in reverse order",
         "  /sessions        List recent sessions (reopen with --session <id> or --resume)",
         "  /clear           Start a new session and clear the view",
         "  /exit            Quit AUREL",
         "",
-        "Keys: Enter sends. PgUp/PgDn scroll. End is not bound; PgDn returns to the latest output.",
+        "Permission edits:",
+        "  /permissions policy ask|deny",
+        "  /permissions allow session <permission>",
+        "  /permissions allow project <permission>",
+        "  /permissions revoke session <permission>",
+        "  /permissions revoke project <permission>",
+        "  /permissions clear session",
+        "  Permissions: read_project write_project delete run_commands install_dependencies modify_git network external_directories mcp_tools",
+        "",
+        "Panels: permission prompts and plan approvals default to deny/reject. Left/Right or Tab choose;",
+        "1/2/3 select directly; Enter confirms; Esc denies or rejects.",
+        "Keys: Enter sends. PgUp/PgDn scroll. PgDn returns to the latest output.",
         "Ctrl+C cancels a running turn, clears typed input, or exits when input is empty.",
         "",
-        "Planned for later phases and NOT available yet: /diff /undo /verify /benchmark /agents",
+        "Planned for later phases and NOT available yet: /verify /benchmark /agents",
     ]
     .join("\n")
+}
+
+fn permission_summary_text(summary: &PermissionSummary) -> String {
+    let list = |items: &[PermissionClass]| {
+        if items.is_empty() {
+            "(none)".to_string()
+        } else {
+            items
+                .iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    format!(
+        "mode: {}\ndefault_policy: {}\nallow_network: {}\nsession grants: {}\nproject grants: {}\n\nTools are denied by default. Answers at a prompt are: allow for session, allow for project, or deny.",
+        summary.mode.as_str(),
+        summary.default_policy,
+        summary.allow_network,
+        list(&summary.session_grants),
+        list(&summary.project_grants)
+    )
+}
+
+fn parse_permission_edit(arg: &str) -> Result<Option<PermissionEdit>, String> {
+    let tokens = arg.split_whitespace().collect::<Vec<_>>();
+    if tokens.is_empty() {
+        return Ok(None);
+    }
+    let permission = |raw: &str| {
+        raw.parse::<PermissionClass>()
+            .map_err(|_| format!("unknown permission '{raw}'"))
+    };
+    match tokens.as_slice() {
+        ["policy", value] => Ok(Some(PermissionEdit::SetDefaultPolicy(
+            value.parse::<DefaultPolicy>()?,
+        ))),
+        ["allow", "session", name] => Ok(Some(PermissionEdit::AllowSession(permission(name)?))),
+        ["allow", "project", name] => Ok(Some(PermissionEdit::AllowProject(permission(name)?))),
+        ["revoke", "session", name] => Ok(Some(PermissionEdit::RevokeSession(permission(name)?))),
+        ["revoke", "project", name] => Ok(Some(PermissionEdit::RevokeProject(permission(name)?))),
+        ["clear", "session"] => Ok(Some(PermissionEdit::ClearSession)),
+        _ => Err(
+            "expected 'policy ask|deny', 'allow|revoke session|project <permission>', or 'clear session'"
+                .into(),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -1299,6 +1558,7 @@ mod tests {
     enum TestWake {
         Event(Option<AgentEvent>),
         Prompt(Option<ApprovalPrompt>),
+        PlanPrompt(Option<PlanApprovalPrompt>),
     }
 
     /// Wait for the next agent event or approval prompt without a terminal.
@@ -1307,6 +1567,7 @@ mod tests {
         tokio::select! {
             event = active.events.recv() => TestWake::Event(event),
             prompt = app.approval_rx.recv() => TestWake::Prompt(prompt),
+            plan_prompt = app.plan_rx.recv() => TestWake::PlanPrompt(plan_prompt),
         }
     }
 
@@ -1318,7 +1579,12 @@ mod tests {
                 TestWake::Prompt(Some(prompt)) => {
                     let _ = prompt.responder.send(PermissionDecision::Deny);
                 }
-                TestWake::Event(None) | TestWake::Prompt(None) => break,
+                TestWake::PlanPrompt(Some(prompt)) => {
+                    let _ = prompt.responder.send(PlanDecision::Reject);
+                }
+                TestWake::Event(None) | TestWake::Prompt(None) | TestWake::PlanPrompt(None) => {
+                    break
+                }
             }
         }
         app.finish_active_turn().await;
@@ -1449,8 +1715,11 @@ mod tests {
         loop {
             match next_wake(&mut fx.app).await {
                 TestWake::Event(Some(event)) => fx.app.handle_agent_event(event),
-                TestWake::Event(None) => break,
+                TestWake::Event(None) | TestWake::PlanPrompt(None) => break,
                 TestWake::Prompt(None) => break,
+                TestWake::PlanPrompt(Some(prompt)) => {
+                    let _ = prompt.responder.send(PlanDecision::Reject);
+                }
                 TestWake::Prompt(Some(prompt)) => {
                     saw_prompt = true;
                     assert_eq!(prompt.request.tool_name, "read_file");
@@ -1514,6 +1783,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plan_panel_approves_and_streams_step_status() {
+        let mut fx = fixture().await;
+        fx.app
+            .runtime
+            .set_session_mode(&fx.app.session_id, ExecutionMode::Plan)
+            .await
+            .unwrap();
+        fx.app.ui.mode = ExecutionMode::Plan;
+        let plan_json = r#"{"title":"Add greeting","summary":"Update the README safely.","steps":[{"title":"Read README","description":"","target_files":["README.md"],"rationale":"Confirm current text.","done_check":"Text is known."}]}"#;
+        fx.mock.queue(MockTurn::tool_calls(vec![ToolCall::new(
+            "plan1",
+            "submit_plan",
+            plan_json,
+        )]));
+        fx.mock.queue(MockTurn::tool_calls(vec![ToolCall::new(
+            "step1",
+            "update_plan_step",
+            r#"{"step":1,"status":"done","note":"Read the README"}"#,
+        )]));
+        fx.mock.queue(MockTurn::text("Plan completed."));
+        fx.app.set_input("Plan a README update".into());
+        fx.app.submit_input().await;
+
+        let mut saw_panel = false;
+        loop {
+            match next_wake(&mut fx.app).await {
+                TestWake::Event(Some(event)) => fx.app.handle_agent_event(event),
+                TestWake::Event(None) | TestWake::PlanPrompt(None) => break,
+                TestWake::Prompt(None) => break,
+                TestWake::Prompt(Some(prompt)) => {
+                    let _ = prompt.responder.send(PermissionDecision::Deny);
+                }
+                TestWake::PlanPrompt(Some(prompt)) => {
+                    saw_panel = true;
+                    fx.app.receive_plan_prompt(prompt);
+                    let view = fx.app.ui.plan.clone().expect("plan panel");
+                    assert_eq!(view.selected, 2, "the safe default is reject");
+                    assert_eq!(view.title, "Add greeting");
+                    assert_eq!(view.steps.len(), 1);
+                    // "1" selects Approve and confirms.
+                    fx.app
+                        .handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE))
+                        .await;
+                    assert!(fx.app.pending_plan.is_none());
+                    assert!(fx.app.ui.plan.is_none());
+                }
+            }
+        }
+        fx.app.finish_active_turn().await;
+        assert!(saw_panel, "plan mode must ask for approval");
+        assert_eq!(fx.app.ui.state, AgentState::Completed);
+        assert_eq!(
+            fx.app.ui.mode,
+            ExecutionMode::Approval,
+            "approved plans switch the session engine to Approval mode"
+        );
+        let items = &fx.app.ui.items;
+        assert!(items.iter().any(|item| item.kind == ItemKind::Plan
+            && item.body.contains("Read README")
+            && item.body.contains("done")));
+        assert!(items.iter().any(|item| item.kind == ItemKind::System
+            && item.title.as_deref() == Some("PLAN")
+            && item.body.contains("approved")));
+        let stored_plan = fx
+            .storage
+            .latest_plan(&fx.app.session_id)
+            .unwrap()
+            .expect("plan persisted");
+        assert_eq!(
+            stored_plan.plan.status,
+            aurel_protocol::PlanStatus::Completed
+        );
+        assert_eq!(
+            fx.storage
+                .list_checkpoints(&fx.app.session_id)
+                .unwrap()
+                .len(),
+            1,
+            "each completed step records a checkpoint"
+        );
+    }
+
+    #[tokio::test]
     async fn slash_commands_use_real_state_and_planned_commands_are_honest() {
         let mut fx = fixture().await;
         let original_id = fx.app.session_id.clone();
@@ -1570,7 +1922,9 @@ mod tests {
         assert_eq!(context.title.as_deref(), Some("CONTEXT"));
         assert!(context.body.contains("project: acme"));
         assert!(context.body.contains("active budget:"));
-        assert!(context.body.contains("indexed files:"));
+        assert!(context.body.contains("sections:"));
+        assert!(context.body.contains("conversation"));
+        assert!(context.body.contains("system"));
 
         fx.app.handle_slash("/memory").await;
         let memory = last_item(&fx.app);
@@ -1584,8 +1938,6 @@ mod tests {
         assert!(sessions.body.contains(&original_id));
 
         for (command, expected) in [
-            ("/diff", "not implemented in this build"),
-            ("/undo", "not implemented in this build"),
             (
                 "/verify",
                 "verification engine is not implemented in this build",
@@ -1598,6 +1950,42 @@ mod tests {
             assert_eq!(item.title.as_deref(), Some("NOT AVAILABLE"), "{command}");
             assert!(item.body.contains(expected), "{command}: {}", item.body);
         }
+
+        // /diff and /undo act on real journal state, even when it is empty.
+        fx.app.handle_slash("/diff").await;
+        let diff = last_item(&fx.app);
+        assert_eq!(diff.title.as_deref(), Some("DIFF"));
+        assert!(diff.body.contains("No journaled session changes"));
+        fx.app.handle_slash("/undo").await;
+        let undo = last_item(&fx.app);
+        assert_eq!(undo.title.as_deref(), Some("ROLLBACK"));
+        assert!(undo.body.contains("0 restored"));
+
+        // /permissions edits the effective policy and persisted grants.
+        fx.app
+            .handle_slash("/permissions allow session read_project")
+            .await;
+        let allow = last_item(&fx.app);
+        assert_eq!(allow.title.as_deref(), Some("PERMISSIONS"));
+        assert!(allow.body.contains("session grants: read_project"));
+        let summary = fx
+            .app
+            .runtime
+            .permission_summary(&original_id)
+            .await
+            .unwrap();
+        assert!(summary
+            .session_grants
+            .contains(&PermissionClass::ReadProject));
+        fx.app.handle_slash("/permissions policy deny").await;
+        let policy = last_item(&fx.app);
+        assert!(policy.body.contains("default_policy: deny"));
+        fx.app.handle_slash("/permissions clear session").await;
+        let cleared = last_item(&fx.app);
+        assert!(cleared.body.contains("session grants: (none)"));
+        fx.app.handle_slash("/permissions bogus").await;
+        assert_eq!(last_item(&fx.app).kind, ItemKind::Error);
+        fx.app.handle_slash("/permissions policy ask").await;
         fx.app.handle_slash("/does-not-exist").await;
         assert_eq!(last_item(&fx.app).title.as_deref(), Some("SLASH"));
 
@@ -1666,7 +2054,7 @@ mod tests {
     }
 
     #[test]
-    fn help_lists_phase_two_commands_and_marks_planned_ones() {
+    fn help_lists_phase_three_commands_and_marks_planned_ones() {
         let help = help_text();
         for command in [
             "/help",
@@ -1680,13 +2068,16 @@ mod tests {
             "/memory",
             "/tools",
             "/permissions",
+            "/diff",
+            "/undo",
             "/sessions",
             "/clear",
             "/exit",
         ] {
             assert!(help.contains(command), "help missing {command}");
         }
-        assert!(help.contains("NOT available yet: /diff /undo /verify /benchmark /agents"));
+        assert!(help.contains("allow session <permission>"));
+        assert!(help.contains("NOT available yet: /verify /benchmark /agents"));
     }
 
     #[test]

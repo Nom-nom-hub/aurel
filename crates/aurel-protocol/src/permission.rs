@@ -202,4 +202,7 @@ pub struct PermissionRequest {
     /// Optional detail. Tool arguments and file contents are untrusted data.
     #[serde(default)]
     pub detail: Option<String>,
+    /// Short risk line shown in the approval panel.
+    #[serde(default)]
+    pub risk: String,
 }

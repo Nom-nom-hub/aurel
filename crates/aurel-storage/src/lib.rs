@@ -5,7 +5,7 @@
 //! inside a transaction.
 
 use aurel_protocol::{
-    AgentState, ChatMessage, PermissionClass, PermissionDecision, Role, TokenUsage, ToolCall,
+    AgentState, ChatMessage, PermissionClass, PermissionDecision, Plan, Role, TokenUsage, ToolCall,
     ToolResult,
 };
 use chrono::Utc;
@@ -120,6 +120,40 @@ pub struct FileChangeRecord {
     pub change_type: String,
     pub before_hash: Option<String>,
     pub after_hash: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredPlan {
+    pub id: i64,
+    pub session_id: String,
+    pub plan: Plan,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CheckpointRecord {
+    pub id: i64,
+    pub session_id: String,
+    pub plan_id: i64,
+    pub step_index: u32,
+    pub note: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalEntry {
+    pub id: i64,
+    pub session_id: String,
+    pub tool_call_id: String,
+    pub path: String,
+    pub change_type: String,
+    pub before_image: Option<Vec<u8>>,
+    pub after_image: Option<Vec<u8>>,
+    pub before_hash: Option<String>,
+    pub after_hash: Option<String>,
+    pub rolled_back: bool,
     pub created_at: String,
 }
 
@@ -267,6 +301,40 @@ CREATE INDEX idx_tool_calls_session ON tool_calls(session_id, created_at);
 CREATE INDEX idx_tool_results_session ON tool_results(session_id, id);
 CREATE INDEX idx_model_usage_session ON model_usage(session_id, id);
 CREATE INDEX idx_permission_decisions_session ON permission_decisions(session_id, id);
+"#,
+    },
+    Migration {
+        version: 3,
+        name: "phase 3 plans, checkpoints and patch journal",
+        sql: r#"
+ALTER TABLE plans ADD COLUMN updated_at TEXT;
+
+CREATE TABLE patch_journal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    tool_call_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    change_type TEXT NOT NULL,
+    before_image BLOB,
+    after_image BLOB,
+    before_hash TEXT,
+    after_hash TEXT,
+    rolled_back INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_patch_journal_session ON patch_journal(session_id, id);
+
+CREATE TABLE checkpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    plan_id INTEGER NOT NULL,
+    step_index INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_checkpoints_session ON checkpoints(session_id, id);
 "#,
     },
 ];
@@ -696,6 +764,85 @@ impl Storage {
             .map_err(StorageError::from)
     }
 
+    /// Persist a structured Phase 3 plan as JSON in the existing plans table.
+    pub fn save_plan(&self, session_id: &str, plan: &Plan) -> Result<i64, StorageError> {
+        let content = serde_json::to_string(plan)
+            .map_err(|err| StorageError::Codec(format!("could not encode plan: {err}")))?;
+        let timestamp = now();
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO plans (session_id, content, status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![session_id, content, plan.status.as_str(), timestamp],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Update the JSON content, status and timestamp of a stored plan.
+    pub fn update_plan(&self, plan_id: i64, plan: &Plan) -> Result<(), StorageError> {
+        let content = serde_json::to_string(plan)
+            .map_err(|err| StorageError::Codec(format!("could not encode plan: {err}")))?;
+        let conn = self.lock()?;
+        let changed = conn.execute(
+            "UPDATE plans SET content = ?2, status = ?3, updated_at = ?4 WHERE id = ?1",
+            params![plan_id, content, plan.status.as_str(), now()],
+        )?;
+        if changed == 0 {
+            return Err(StorageError::Data(format!("plan {plan_id} was not found")));
+        }
+        Ok(())
+    }
+
+    /// Newest structured plan for a session, if one was saved.
+    pub fn latest_plan(&self, session_id: &str) -> Result<Option<StoredPlan>, StorageError> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT id, session_id, content, created_at, updated_at
+             FROM plans WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![session_id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()?
+        .map(|(id, session_id, content, created_at, updated_at)| {
+            decode_stored_plan(id, session_id, &content, created_at, updated_at)
+        })
+        .transpose()
+    }
+
+    /// All structured plans for a session, oldest first.
+    pub fn list_stored_plans(&self, session_id: &str) -> Result<Vec<StoredPlan>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, content, created_at, updated_at
+             FROM plans WHERE session_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, session_id, content, created_at, updated_at) = row?;
+            out.push(decode_stored_plan(
+                id, session_id, &content, created_at, updated_at,
+            )?);
+        }
+        Ok(out)
+    }
+
     pub fn record_permission_decision(
         &self,
         session_id: &str,
@@ -861,6 +1008,82 @@ impl Storage {
         Ok(out)
     }
 
+    /// Persist an "allow for session" grant so `--resume` honors it.
+    pub fn add_session_grant(
+        &self,
+        session_id: &str,
+        permission: PermissionClass,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR IGNORE INTO permission_grants
+             (project_root, permission, scope, session_id, created_at)
+             VALUES ('', ?1, 'session', ?2, ?3)",
+            params![permission.as_str(), session_id, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_session_grants(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<PermissionClass>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT permission FROM permission_grants
+             WHERE scope = 'session' AND session_id = ?1 ORDER BY permission ASC",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let text = row?;
+            out.push(
+                text.parse::<PermissionClass>().map_err(|_| {
+                    StorageError::Data(format!("unknown stored permission '{text}'"))
+                })?,
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn remove_session_grant(
+        &self,
+        session_id: &str,
+        permission: PermissionClass,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM permission_grants
+             WHERE scope = 'session' AND session_id = ?1 AND permission = ?2",
+            params![session_id, permission.as_str()],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_session_grants(&self, session_id: &str) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM permission_grants WHERE scope = 'session' AND session_id = ?1",
+            params![session_id],
+        )?;
+        Ok(())
+    }
+
+    /// Remove a persisted project grant.
+    pub fn remove_project_grant(
+        &self,
+        project_root: &Path,
+        permission: PermissionClass,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM permission_grants
+             WHERE project_root = ?1 AND scope = 'project' AND permission = ?2",
+            params![project_root.to_string_lossy(), permission.as_str()],
+        )?;
+        Ok(())
+    }
+
     /// Record an audited file change (used by later phases).
     pub fn record_file_change(
         &self,
@@ -901,6 +1124,155 @@ impl Storage {
         })?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::from)
+    }
+
+    /// Persist a checkpoint when a plan step completes.
+    pub fn record_checkpoint(
+        &self,
+        session_id: &str,
+        plan_id: i64,
+        step_index: u32,
+        note: &str,
+    ) -> Result<i64, StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO checkpoints (session_id, plan_id, step_index, note, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, plan_id, step_index as i64, note, now()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_checkpoints(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<CheckpointRecord>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, plan_id, step_index, note, created_at
+             FROM checkpoints WHERE session_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, session_id, plan_id, step_index, note, created_at) = row?;
+            let step_index = u32::try_from(step_index).map_err(|_| {
+                StorageError::Data(format!("checkpoint has invalid step index {step_index}"))
+            })?;
+            out.push(CheckpointRecord {
+                id,
+                session_id,
+                plan_id,
+                step_index,
+                note,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn latest_checkpoint(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<CheckpointRecord>, StorageError> {
+        Ok(self.list_checkpoints(session_id)?.pop())
+    }
+
+    /// Record the before/after image of one file mutation in the patch journal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_journal_entry(
+        &self,
+        session_id: &str,
+        tool_call_id: &str,
+        path: &str,
+        change_type: &str,
+        before_image: Option<&[u8]>,
+        after_image: Option<&[u8]>,
+        before_hash: Option<&str>,
+        after_hash: Option<&str>,
+    ) -> Result<i64, StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO patch_journal
+             (session_id, tool_call_id, path, change_type, before_image, after_image,
+              before_hash, after_hash, rolled_back, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+            params![
+                session_id,
+                tool_call_id,
+                path,
+                change_type,
+                before_image,
+                after_image,
+                before_hash,
+                after_hash,
+                now()
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Journal entries for a session, oldest first. With `unrolled_only`
+    /// only entries that have not yet been rolled back are returned.
+    pub fn list_journal_entries(
+        &self,
+        session_id: &str,
+        unrolled_only: bool,
+    ) -> Result<Vec<JournalEntry>, StorageError> {
+        let conn = self.lock()?;
+        let sql = if unrolled_only {
+            "SELECT id, session_id, tool_call_id, path, change_type, before_image, after_image,
+                    before_hash, after_hash, rolled_back, created_at
+             FROM patch_journal WHERE session_id = ?1 AND rolled_back = 0 ORDER BY id ASC"
+        } else {
+            "SELECT id, session_id, tool_call_id, path, change_type, before_image, after_image,
+                    before_hash, after_hash, rolled_back, created_at
+             FROM patch_journal WHERE session_id = ?1 ORDER BY id ASC"
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(params![session_id], |row| {
+            Ok(JournalEntry {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                tool_call_id: row.get(2)?,
+                path: row.get(3)?,
+                change_type: row.get(4)?,
+                before_image: row.get(5)?,
+                after_image: row.get(6)?,
+                before_hash: row.get(7)?,
+                after_hash: row.get(8)?,
+                rolled_back: row.get::<_, i64>(9)? != 0,
+                created_at: row.get(10)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Mark journal entries as rolled back inside one transaction.
+    pub fn mark_journal_rolled_back(&self, ids: &[i64]) -> Result<(), StorageError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        for id in ids {
+            tx.execute(
+                "UPDATE patch_journal SET rolled_back = 1 WHERE id = ?1",
+                params![id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Record one provider call's reported usage. Missing counts stay NULL.
@@ -1036,6 +1408,25 @@ fn decision_from_str(value: &str) -> Option<PermissionDecision> {
     }
 }
 
+fn decode_stored_plan(
+    id: i64,
+    session_id: String,
+    content: &str,
+    created_at: String,
+    updated_at: Option<String>,
+) -> Result<StoredPlan, StorageError> {
+    let plan: Plan = serde_json::from_str(content).map_err(|err| {
+        StorageError::Data(format!("stored plan {id} is not valid plan JSON: {err}"))
+    })?;
+    Ok(StoredPlan {
+        id,
+        session_id,
+        plan,
+        created_at,
+        updated_at,
+    })
+}
+
 fn now() -> String {
     Utc::now().to_rfc3339()
 }
@@ -1053,16 +1444,20 @@ mod tests {
     #[test]
     fn migrations_apply_to_latest_version_and_are_idempotent() {
         let storage = Storage::open_in_memory().unwrap();
-        assert_eq!(storage.schema_version().unwrap(), 2);
+        assert_eq!(storage.schema_version().unwrap(), 3);
         drop(storage);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("aurel.db");
         let storage = Storage::open(&path).unwrap();
-        assert_eq!(storage.schema_version().unwrap(), 2);
+        assert_eq!(storage.schema_version().unwrap(), 3);
         drop(storage);
         let reopened = Storage::open(&path).unwrap();
-        assert_eq!(reopened.schema_version().unwrap(), 2);
+        assert_eq!(reopened.schema_version().unwrap(), 3);
         assert!(reopened.list_sessions(10).unwrap().is_empty());
+        let entries = reopened
+            .list_journal_entries("missing-session", true)
+            .unwrap();
+        assert!(entries.is_empty());
     }
 
     #[test]
@@ -1245,6 +1640,212 @@ mod tests {
         assert_eq!(totals.input_tokens, 10);
         assert_eq!(totals.output_tokens, 5);
         assert_eq!(totals.total_tokens, 15);
+    }
+
+    fn sample_plan() -> Plan {
+        Plan {
+            title: "Add feature".into(),
+            summary: "Implement and verify the feature.".into(),
+            status: aurel_protocol::PlanStatus::Proposed,
+            steps: vec![aurel_protocol::PlanStep {
+                title: "Edit file".into(),
+                description: String::new(),
+                target_files: vec!["src/lib.rs".into()],
+                rationale: "Add the implementation.".into(),
+                done_check: "cargo test passes".into(),
+                status: aurel_protocol::PlanStepStatus::Pending,
+            }],
+        }
+    }
+
+    #[test]
+    fn structured_plans_roundtrip_and_update() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s = session(&storage);
+        let mut plan = sample_plan();
+        let id = storage.save_plan(&s.id, &plan).unwrap();
+        let latest = storage.latest_plan(&s.id).unwrap().unwrap();
+        assert_eq!(latest.id, id);
+        assert_eq!(latest.plan, plan);
+        assert_eq!(latest.updated_at, Some(latest.created_at.clone()));
+
+        plan.status = aurel_protocol::PlanStatus::Approved;
+        plan.steps[0].status = aurel_protocol::PlanStepStatus::Done;
+        storage.update_plan(id, &plan).unwrap();
+        let latest = storage.latest_plan(&s.id).unwrap().unwrap();
+        assert_eq!(latest.plan.status, aurel_protocol::PlanStatus::Approved);
+        assert_eq!(
+            latest.plan.steps[0].status,
+            aurel_protocol::PlanStepStatus::Done
+        );
+
+        let second = sample_plan();
+        let second_id = storage.save_plan(&s.id, &second).unwrap();
+        assert_ne!(second_id, id);
+        let all = storage.list_stored_plans(&s.id).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].id, id);
+        assert_eq!(storage.latest_plan(&s.id).unwrap().unwrap().id, second_id);
+        assert!(storage.latest_plan("other").unwrap().is_none());
+
+        let err = storage.update_plan(999_999, &plan).unwrap_err();
+        assert!(matches!(err, StorageError::Data(_)));
+    }
+
+    #[test]
+    fn invalid_stored_plan_json_is_a_data_error() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s = session(&storage);
+        storage
+            .record_plan(&s.id, "plain text plan", "draft")
+            .unwrap();
+        let err = storage.latest_plan(&s.id).unwrap_err();
+        assert!(matches!(err, StorageError::Data(_)));
+        // The legacy text listing remains readable.
+        assert_eq!(
+            storage.list_plans(&s.id).unwrap()[0].content,
+            "plain text plan"
+        );
+    }
+
+    #[test]
+    fn checkpoints_are_ordered_and_latest_is_newest() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s = session(&storage);
+        let plan_id = storage.save_plan(&s.id, &sample_plan()).unwrap();
+        assert!(storage.latest_checkpoint(&s.id).unwrap().is_none());
+        let first = storage
+            .record_checkpoint(&s.id, plan_id, 1, "step one done")
+            .unwrap();
+        let second = storage
+            .record_checkpoint(&s.id, plan_id, 2, "step two done")
+            .unwrap();
+        let all = storage.list_checkpoints(&s.id).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].id, first);
+        assert_eq!(all[0].step_index, 1);
+        assert_eq!(all[1].id, second);
+        assert_eq!(all[1].step_index, 2);
+        assert_eq!(all[1].note, "step two done");
+        assert_eq!(
+            storage.latest_checkpoint(&s.id).unwrap().unwrap().id,
+            second
+        );
+    }
+
+    #[test]
+    fn patch_journal_stores_images_and_rollback_marks() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s = session(&storage);
+        let first = storage
+            .record_journal_entry(
+                &s.id,
+                "call_1",
+                "src/lib.rs",
+                "modified",
+                Some(b"old bytes"),
+                Some(b"new bytes"),
+                Some("h-old"),
+                Some("h-new"),
+            )
+            .unwrap();
+        let second = storage
+            .record_journal_entry(
+                &s.id,
+                "call_2",
+                "src/new.rs",
+                "created",
+                None,
+                Some(b"created"),
+                None,
+                Some("h-created"),
+            )
+            .unwrap();
+        let third = storage
+            .record_journal_entry(
+                &s.id,
+                "call_3",
+                "old.txt",
+                "deleted",
+                Some(b"bye"),
+                None,
+                Some("h-bye"),
+                None,
+            )
+            .unwrap();
+        let entries = storage.list_journal_entries(&s.id, false).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].id, first);
+        assert_eq!(entries[0].before_image.as_deref(), Some(&b"old bytes"[..]));
+        assert_eq!(entries[0].after_image.as_deref(), Some(&b"new bytes"[..]));
+        assert_eq!(entries[0].tool_call_id, "call_1");
+        assert_eq!(entries[1].before_image, None);
+        assert_eq!(entries[2].after_image, None);
+        assert!(!entries[0].rolled_back);
+
+        storage.mark_journal_rolled_back(&[]).unwrap();
+        storage.mark_journal_rolled_back(&[first, third]).unwrap();
+        let open = storage.list_journal_entries(&s.id, true).unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, second);
+        let all = storage.list_journal_entries(&s.id, false).unwrap();
+        assert!(all[0].rolled_back);
+        assert!(!all[1].rolled_back);
+        assert!(all[2].rolled_back);
+    }
+
+    #[test]
+    fn session_and_project_grants_can_be_removed() {
+        let storage = Storage::open_in_memory().unwrap();
+        let s = session(&storage);
+        assert!(storage.list_session_grants(&s.id).unwrap().is_empty());
+        storage
+            .add_session_grant(&s.id, PermissionClass::WriteProject)
+            .unwrap();
+        storage
+            .add_session_grant(&s.id, PermissionClass::WriteProject)
+            .unwrap();
+        storage
+            .add_session_grant(&s.id, PermissionClass::RunCommand)
+            .unwrap();
+        let grants = storage.list_session_grants(&s.id).unwrap();
+        assert_eq!(
+            grants,
+            vec![PermissionClass::RunCommand, PermissionClass::WriteProject]
+        );
+        storage
+            .remove_session_grant(&s.id, PermissionClass::RunCommand)
+            .unwrap();
+        assert_eq!(
+            storage.list_session_grants(&s.id).unwrap(),
+            vec![PermissionClass::WriteProject]
+        );
+        let other = session(&storage);
+        storage.clear_session_grants(&other.id).unwrap();
+        assert_eq!(
+            storage.list_session_grants(&s.id).unwrap(),
+            vec![PermissionClass::WriteProject]
+        );
+        storage.clear_session_grants(&s.id).unwrap();
+        assert!(storage.list_session_grants(&s.id).unwrap().is_empty());
+
+        let root = Path::new("/tmp/grants-project");
+        storage
+            .add_project_grant(root, PermissionClass::ModifyGit)
+            .unwrap();
+        storage
+            .add_project_grant(Path::new("/tmp/other-project"), PermissionClass::Delete)
+            .unwrap();
+        storage
+            .remove_project_grant(root, PermissionClass::ModifyGit)
+            .unwrap();
+        assert!(storage.list_project_grants(root).unwrap().is_empty());
+        assert_eq!(
+            storage
+                .list_project_grants(Path::new("/tmp/other-project"))
+                .unwrap(),
+            vec![PermissionClass::Delete]
+        );
     }
 
     #[test]

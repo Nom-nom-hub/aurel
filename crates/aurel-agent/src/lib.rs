@@ -7,21 +7,25 @@
 //! model, retries only safe failures, and persists evidence at every step.
 
 pub mod approval;
+mod journal;
 
 pub use approval::{
-    ApprovalHandler, ApprovalPrompt, AutoApprove, ChannelApprovalHandler, FixedApproval,
-    NonInteractiveApproval,
+    ApprovalHandler, ApprovalPrompt, AutoApprove, ChannelApprovalHandler,
+    ChannelPlanApprovalHandler, FixedApproval, FixedPlanApproval, NonInteractiveApproval,
+    NonInteractivePlanApproval, PlanApprovalHandler, PlanApprovalPrompt,
 };
 
 use aurel_permissions::{PermissionCheck, PermissionEngine};
 use aurel_protocol::{
-    AgentEvent, AgentState, ChatMessage, ChatRequest, FinishReason, ModelInfo, PermissionDecision,
-    Provider, ProviderError, ProviderErrorKind, StreamEvent, TokenUsage, ToolCall, ToolDefinition,
-    ToolResult,
+    AgentEvent, AgentState, ChatMessage, ChatRequest, ExecutionMode, FinishReason, ModelInfo,
+    PermissionClass, PermissionDecision, Plan, PlanDecision, PlanStatus, PlanStep, PlanStepStatus,
+    Provider, ProviderError, ProviderErrorKind, Role, StreamEvent, TokenUsage, ToolCall,
+    ToolDefinition, ToolResult,
 };
 use aurel_storage::Storage;
 use aurel_tools::{ToolContext, ToolError, ToolOutput, ToolRegistry};
 use futures_util::StreamExt;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,6 +75,7 @@ pub struct AgentBuilder {
     tools: ToolRegistry,
     permissions: Arc<tokio::sync::Mutex<PermissionEngine>>,
     approval: Arc<dyn ApprovalHandler>,
+    plan_approval: Arc<dyn PlanApprovalHandler>,
     storage: Arc<Storage>,
     events: mpsc::UnboundedSender<AgentEvent>,
     limits: AgentLimits,
@@ -102,6 +107,7 @@ impl AgentBuilder {
             tools: ToolRegistry::with_builtin_tools(),
             permissions: Arc::new(tokio::sync::Mutex::new(permissions)),
             approval: Arc::new(NonInteractiveApproval),
+            plan_approval: Arc::new(NonInteractivePlanApproval),
             storage,
             events,
             limits: AgentLimits::default(),
@@ -126,6 +132,11 @@ impl AgentBuilder {
 
     pub fn approval(mut self, approval: Arc<dyn ApprovalHandler>) -> Self {
         self.approval = approval;
+        self
+    }
+
+    pub fn plan_approval(mut self, plan_approval: Arc<dyn PlanApprovalHandler>) -> Self {
+        self.plan_approval = plan_approval;
         self
     }
 
@@ -163,6 +174,7 @@ impl Agent {
             tools,
             permissions,
             approval,
+            plan_approval,
             storage,
             events,
             limits,
@@ -178,6 +190,7 @@ impl Agent {
             tools,
             permissions,
             approval,
+            plan_approval,
             storage,
             events,
             limits,
@@ -189,6 +202,9 @@ impl Agent {
             iterations: 0,
             final_text: String::new(),
             token_limit_warned: false,
+            current_plan: None,
+            consecutive_tool_failures: 0,
+            budget_pruned_warned: false,
         };
         runner.execute(conversation).await
     }
@@ -206,6 +222,15 @@ enum CallOutcome {
     Failed { partial_text: String, error: String },
 }
 
+enum ControlOutcome {
+    Continue(ToolResult),
+    Stop {
+        result: ToolResult,
+        final_text: String,
+    },
+    Cancelled,
+}
+
 enum RetryAction {
     Retry,
     Cancelled,
@@ -221,6 +246,7 @@ struct Runner {
     tools: ToolRegistry,
     permissions: Arc<tokio::sync::Mutex<PermissionEngine>>,
     approval: Arc<dyn ApprovalHandler>,
+    plan_approval: Arc<dyn PlanApprovalHandler>,
     storage: Arc<Storage>,
     events: mpsc::UnboundedSender<AgentEvent>,
     limits: AgentLimits,
@@ -232,6 +258,9 @@ struct Runner {
     iterations: u32,
     final_text: String,
     token_limit_warned: bool,
+    current_plan: Option<(i64, Plan)>,
+    consecutive_tool_failures: u32,
+    budget_pruned_warned: bool,
 }
 
 impl Runner {
@@ -382,6 +411,480 @@ impl Runner {
             ));
         }
         Ok(())
+    }
+
+    /// Keep the working transcript within the real context window when one is
+    /// known. Older tool outputs are replaced first, then the oldest complete
+    /// message groups. The latest user message, the current plan (in the
+    /// system prompt) and tool-call/result pairing are always preserved.
+    fn prune_working_to_budget(&mut self, model: &ModelInfo, tool_defs: &[ToolDefinition]) {
+        let Some(window) = model.capabilities.context_window else {
+            return;
+        };
+        let budget = ((window as f64) * self.limits.max_context_ratio)
+            .floor()
+            .max(1.0) as u64;
+        if estimate_request_tokens(&self.system_prompt, &self.working, tool_defs) <= budget {
+            return;
+        }
+        let mut changed = false;
+        for index in 0..self.working.len() {
+            if estimate_request_tokens(&self.system_prompt, &self.working, tool_defs) <= budget {
+                break;
+            }
+            let message = &mut self.working[index];
+            if message.role != Role::Tool
+                || message
+                    .content
+                    .starts_with("[tool output omitted to fit context budget")
+                || message.content.len() <= 64
+            {
+                continue;
+            }
+            let original = message.content.len();
+            message.content = format!(
+                "[tool output omitted to fit context budget; {original} bytes; call the tool again if needed]"
+            );
+            changed = true;
+        }
+        loop {
+            if estimate_request_tokens(&self.system_prompt, &self.working, tool_defs) <= budget {
+                break;
+            }
+            let Some(user_index) = self.working.iter().rposition(|m| m.role == Role::User) else {
+                break;
+            };
+            if user_index == 0 {
+                break;
+            }
+            let mut end = 1usize;
+            let first = &self.working[0];
+            let drops_tool_group = (first.role == Role::Assistant && !first.tool_calls.is_empty())
+                || first.role == Role::Tool;
+            if drops_tool_group {
+                while end < self.working.len() && self.working[end].role == Role::Tool {
+                    end += 1;
+                }
+            }
+            if end > user_index {
+                break;
+            }
+            self.working.drain(0..end);
+            changed = true;
+        }
+        if changed && !self.budget_pruned_warned {
+            self.budget_pruned_warned = true;
+            self.warn(format!(
+                "Context budget reached; older conversation and tool output were trimmed to fit the active budget of {budget} tokens."
+            ));
+        }
+    }
+
+    fn persist_current_plan(&mut self) -> Result<(), String> {
+        let Some((id, plan)) = self.current_plan.as_ref() else {
+            return Err("no active plan".into());
+        };
+        self.storage
+            .update_plan(*id, plan)
+            .map_err(|err| format!("could not persist plan: {err}"))
+    }
+
+    /// Finish a turn cleanly from EvaluatingResult after a plan gate stopped
+    /// execution (edit or reject). Produces an assistant message and runs the
+    /// normal verifying/reviewing transitions.
+    fn finish_completed(&mut self) -> aurel_protocol::RunOutcome {
+        if self.state == AgentState::AwaitingApproval || self.state == AgentState::Executing {
+            if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
+                return self.failed(msg);
+            }
+        }
+        if self.limits.verification_enabled {
+            if self.state == AgentState::EvaluatingResult {
+                if let Err(msg) = self.transition(AgentState::Verifying) {
+                    return self.failed(msg);
+                }
+            }
+            if self.state == AgentState::Verifying {
+                if let Err(msg) = self.transition(AgentState::Reviewing) {
+                    return self.failed(msg);
+                }
+            }
+        } else if self.state == AgentState::EvaluatingResult {
+            if let Err(msg) = self.transition(AgentState::Reviewing) {
+                return self.failed(msg);
+            }
+        }
+        if self.state == AgentState::Reviewing {
+            if self.cancel.is_cancelled() {
+                return self.cancelled();
+            }
+            if let Err(msg) = self.transition(AgentState::Completed) {
+                return self.failed(msg);
+            }
+        }
+        self.outcome(None)
+    }
+
+    /// Persist a plan and return the row id.
+    fn save_new_plan(&mut self, plan: Plan) -> Result<i64, String> {
+        let id = self
+            .storage
+            .save_plan(&self.session_id, &plan)
+            .map_err(|err| format!("could not persist plan: {err}"))?;
+        self.current_plan = Some((id, plan));
+        Ok(id)
+    }
+
+    /// Apply a tool result's effect on the repair budget. Transitions to
+    /// EvaluatingResult, then either Recovering (bounded repair) or returns a
+    /// clear Failed outcome when consecutive tool failures hit the limit.
+    fn after_tool_result(
+        &mut self,
+        is_error: bool,
+        error_text: &str,
+    ) -> Option<aurel_protocol::RunOutcome> {
+        if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
+            return Some(self.failed(msg));
+        }
+        if !is_error {
+            self.consecutive_tool_failures = 0;
+            return None;
+        }
+        self.consecutive_tool_failures = self.consecutive_tool_failures.saturating_add(1);
+        let limit = self.limits.max_retries.saturating_add(1).max(1);
+        if self.consecutive_tool_failures >= limit {
+            let detail: String = error_text.chars().take(500).collect();
+            return Some(self.failed(format!(
+                "Stopping after {} consecutive tool failures (repair limit {}). Last error: {detail}",
+                self.consecutive_tool_failures, limit
+            )));
+        }
+        self.warn(format!(
+            "Tool failed ({}/{} repair attempts used). Entering recovery so the model can repair the call.",
+            self.consecutive_tool_failures, limit
+        ));
+        if let Err(msg) = self.transition(AgentState::Recovering) {
+            return Some(self.failed(msg));
+        }
+        None
+    }
+
+    /// Handle submit_plan / update_plan_step control calls. These never touch
+    /// workspace files; they persist plan structure and drive the plan gate.
+    async fn handle_control_tool(&mut self, call: &ToolCall, args: &Value) -> ControlOutcome {
+        match call.name.as_str() {
+            "submit_plan" => self.handle_submit_plan(call, args).await,
+            "update_plan_step" => self.handle_update_plan_step(call, args),
+            other => ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                format!("Unknown control tool '{other}'."),
+            )),
+        }
+    }
+
+    async fn handle_submit_plan(&mut self, call: &ToolCall, args: &Value) -> ControlOutcome {
+        let mut plan = match parse_submit_plan(args) {
+            Ok(plan) => plan,
+            Err(err) => {
+                return ControlOutcome::Continue(ToolResult::error(
+                    call.id.clone(),
+                    call.name.clone(),
+                    format!("Plan was not accepted: {err}"),
+                ));
+            }
+        };
+        if let Err(err) = self.save_new_plan(plan.clone()) {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                err,
+            ));
+        }
+        self.emit(AgentEvent::PlanProposed { plan: plan.clone() });
+        let mode = { self.permissions.lock().await.mode() };
+        if mode == ExecutionMode::Plan {
+            if let Err(msg) = self.transition(AgentState::AwaitingApproval) {
+                return ControlOutcome::Continue(ToolResult::error(
+                    call.id.clone(),
+                    call.name.clone(),
+                    msg,
+                ));
+            }
+            let decision = tokio::select! {
+                _ = self.cancel.cancelled() => return ControlOutcome::Cancelled,
+                decision = self.plan_approval.decide(plan.clone()) => decision,
+            };
+            if self.cancel.is_cancelled() {
+                return ControlOutcome::Cancelled;
+            }
+            match decision {
+                PlanDecision::Approve => {
+                    plan.status = PlanStatus::Approved;
+                    if let Some((_, current)) = self.current_plan.as_mut() {
+                        *current = plan.clone();
+                    }
+                    if let Err(err) = self.persist_current_plan() {
+                        return ControlOutcome::Continue(ToolResult::error(
+                            call.id.clone(),
+                            call.name.clone(),
+                            err,
+                        ));
+                    }
+                    self.emit(AgentEvent::PlanDecided {
+                        decision,
+                        source: "user".into(),
+                    });
+                    self.emit(AgentEvent::PlanUpdated { plan: plan.clone() });
+                    {
+                        let mut engine = self.permissions.lock().await;
+                        engine.set_mode(ExecutionMode::Approval);
+                    }
+                    if let Err(msg) = self.transition(AgentState::Executing) {
+                        return ControlOutcome::Continue(ToolResult::error(
+                            call.id.clone(),
+                            call.name.clone(),
+                            msg,
+                        ));
+                    }
+                    let steps = plan.steps.len();
+                    ControlOutcome::Continue(ToolResult::success(
+                        call.id.clone(),
+                        call.name.clone(),
+                        format!(
+                            "Plan approved. Execute the {steps} step(s) in order. Call update_plan_step after each step. Mutating tools still go through the permission gate."
+                        ),
+                    ))
+                }
+                PlanDecision::Edit => {
+                    plan.status = PlanStatus::Draft;
+                    if let Some((_, current)) = self.current_plan.as_mut() {
+                        *current = plan.clone();
+                    }
+                    let _ = self.persist_current_plan();
+                    self.emit(AgentEvent::PlanDecided {
+                        decision,
+                        source: "user".into(),
+                    });
+                    self.emit(AgentEvent::PlanUpdated { plan: plan.clone() });
+                    ControlOutcome::Stop {
+                        result: ToolResult::success(
+                            call.id.clone(),
+                            call.name.clone(),
+                            "Plan edit requested. No changes were made.",
+                        ),
+                        final_text: "Plan edit requested. No changes were made. Describe the changes you want.".into(),
+                    }
+                }
+                PlanDecision::Reject => {
+                    plan.status = PlanStatus::Rejected;
+                    if let Some((_, current)) = self.current_plan.as_mut() {
+                        *current = plan.clone();
+                    }
+                    let _ = self.persist_current_plan();
+                    self.emit(AgentEvent::PlanDecided {
+                        decision,
+                        source: "user".into(),
+                    });
+                    self.emit(AgentEvent::PlanUpdated { plan: plan.clone() });
+                    ControlOutcome::Stop {
+                        result: ToolResult::success(
+                            call.id.clone(),
+                            call.name.clone(),
+                            "Plan rejected. No changes were made.",
+                        ),
+                        final_text: "Plan rejected. No changes were made.".into(),
+                    }
+                }
+            }
+        } else {
+            plan.status = PlanStatus::Approved;
+            if let Some((_, current)) = self.current_plan.as_mut() {
+                *current = plan.clone();
+            }
+            if let Err(err) = self.persist_current_plan() {
+                return ControlOutcome::Continue(ToolResult::error(
+                    call.id.clone(),
+                    call.name.clone(),
+                    err,
+                ));
+            }
+            let source = if mode == ExecutionMode::Auto {
+                "auto"
+            } else {
+                "approval_mode"
+            };
+            self.emit(AgentEvent::PlanDecided {
+                decision: PlanDecision::Approve,
+                source: source.into(),
+            });
+            self.emit(AgentEvent::PlanUpdated { plan: plan.clone() });
+            ControlOutcome::Continue(ToolResult::success(
+                call.id.clone(),
+                call.name.clone(),
+                format!(
+                    "Plan recorded and approved. Execute the {} step(s) in order and call update_plan_step after each step. Every mutating tool still goes through the permission gate.",
+                    plan.steps.len()
+                ),
+            ))
+        }
+    }
+
+    fn handle_update_plan_step(&mut self, call: &ToolCall, args: &Value) -> ControlOutcome {
+        let (step_number, new_status, note) = match parse_update_plan_step(args) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return ControlOutcome::Continue(ToolResult::error(
+                    call.id.clone(),
+                    call.name.clone(),
+                    err,
+                ));
+            }
+        };
+        if self.current_plan.is_none() {
+            if let Ok(Some(stored)) = self.storage.latest_plan(&self.session_id) {
+                self.current_plan = Some((stored.id, stored.plan));
+            }
+        }
+        let Some((plan_id, mut plan)) = self.current_plan.clone() else {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                "No active plan exists. Call submit_plan first.",
+            ));
+        };
+        if !matches!(plan.status, PlanStatus::Approved | PlanStatus::InProgress) {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                format!(
+                    "Plan status is '{}'; approve or submit the plan before updating steps.",
+                    plan.status
+                ),
+            ));
+        }
+        let index = step_number - 1;
+        if index >= plan.steps.len() {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                format!(
+                    "Step {step_number} does not exist; the plan has {} step(s).",
+                    plan.steps.len()
+                ),
+            ));
+        }
+        if let Some(previous) = plan.steps[..index]
+            .iter()
+            .position(|s| !matches!(s.status, PlanStepStatus::Done | PlanStepStatus::Skipped))
+        {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                format!(
+                    "Step {} must be completed or skipped before step {step_number} can change.",
+                    previous + 1
+                ),
+            ));
+        }
+        let current = plan.steps[index].status;
+        if matches!(current, PlanStepStatus::Done | PlanStepStatus::Skipped) {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                format!(
+                    "Step {step_number} is already '{}' and cannot change again.",
+                    current
+                ),
+            ));
+        }
+        plan.steps[index].status = new_status;
+        if plan.status == PlanStatus::Approved {
+            plan.status = PlanStatus::InProgress;
+        }
+        if plan.all_steps_terminal() {
+            plan.status = if plan
+                .steps
+                .iter()
+                .any(|s| s.status == PlanStepStatus::Failed)
+            {
+                PlanStatus::Failed
+            } else {
+                PlanStatus::Completed
+            };
+        }
+        let step_title = plan.steps[index].title.clone();
+        let updated = plan.clone();
+        self.current_plan = Some((plan_id, updated.clone()));
+        if let Err(err) = self.persist_current_plan() {
+            return ControlOutcome::Continue(ToolResult::error(
+                call.id.clone(),
+                call.name.clone(),
+                err,
+            ));
+        }
+        self.emit(AgentEvent::PlanUpdated { plan: updated });
+        let mut message = format!("Step {step_number} ({step_title}) marked {new_status}.");
+        if new_status == PlanStepStatus::Done {
+            let checkpoint_note = if note.trim().is_empty() {
+                format!("Step {step_number} done: {step_title}")
+            } else {
+                note.trim().to_string()
+            };
+            match self.storage.record_checkpoint(
+                &self.session_id,
+                plan_id,
+                step_number as u32,
+                &checkpoint_note,
+            ) {
+                Ok(_) => message.push_str(" Checkpoint recorded."),
+                Err(err) => {
+                    message.push_str(&format!(" Warning: checkpoint was not saved: {err}"));
+                    self.warn(format!("Could not persist checkpoint: {err}"));
+                }
+            }
+        }
+        ControlOutcome::Continue(ToolResult::success(
+            call.id.clone(),
+            call.name.clone(),
+            message,
+        ))
+    }
+
+    fn finish_plan_stop(
+        &mut self,
+        call: &ToolCall,
+        result: ToolResult,
+        remaining: &[ToolCall],
+        final_text: String,
+    ) -> aurel_protocol::RunOutcome {
+        self.persist_tool_result(&result);
+        self.emit(AgentEvent::ToolResult {
+            result: result.clone(),
+        });
+        self.append_tool_message(call, &result.content);
+        for pending in remaining {
+            self.emit(AgentEvent::ToolCallRequested {
+                call: pending.clone(),
+            });
+            self.persist_tool_call(pending);
+            self.update_tool_status(&pending.id, "skipped");
+            let skipped = ToolResult::error(
+                pending.id.clone(),
+                pending.name.clone(),
+                "Tool was not executed because the plan was not approved.",
+            );
+            self.persist_tool_result(&skipped);
+            self.emit(AgentEvent::ToolResult {
+                result: skipped.clone(),
+            });
+            self.append_tool_message(pending, &skipped.content);
+        }
+        self.append_assistant(&final_text, &[]);
+        if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
+            return self.failed(msg);
+        }
+        self.finish_completed()
     }
 
     /// Transition to Recovering, wait, then return to Executing. Only called
@@ -633,6 +1136,18 @@ impl Runner {
     async fn execute(mut self, conversation: Vec<ChatMessage>) -> aurel_protocol::RunOutcome {
         self.working = conversation;
         self.begin();
+        match self.storage.latest_plan(&self.session_id) {
+            Ok(Some(stored))
+                if matches!(
+                    stored.plan.status,
+                    PlanStatus::Approved | PlanStatus::InProgress
+                ) =>
+            {
+                self.current_plan = Some((stored.id, stored.plan));
+            }
+            Ok(_) => {}
+            Err(err) => self.warn(format!("Could not load the latest plan: {err}")),
+        }
 
         if let Err(msg) = self.transition(AgentState::Discovering) {
             return self.failed(msg);
@@ -706,6 +1221,7 @@ impl Runner {
                     self.limits.max_iterations
                 ));
             }
+            self.prune_working_to_budget(&model, &tool_defs);
             if let Err(msg) = self.check_budget(&model, &tool_defs) {
                 return self.failed(msg);
             }
@@ -820,9 +1336,6 @@ impl Runner {
 
                 let Some(tool) = self.tools.get(&call.name) else {
                     self.update_tool_status(&call.id, "unknown_tool");
-                    if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
-                        return self.failed(msg);
-                    }
                     let result = ToolResult::error(
                         call.id.clone(),
                         call.name.clone(),
@@ -832,16 +1345,16 @@ impl Runner {
                             self.tools.names().join(", ")
                         ),
                     );
-                    self.deliver_tool_result(call, result);
+                    self.deliver_tool_result(call, result.clone());
+                    if let Some(outcome) = self.after_tool_result(true, &result.content) {
+                        return outcome;
+                    }
                     continue;
                 };
                 let args = match call.parsed_arguments() {
                     Ok(args) => args,
                     Err(err) => {
                         self.update_tool_status(&call.id, "invalid_arguments");
-                        if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
-                            return self.failed(msg);
-                        }
                         let result = ToolResult::error(
                             call.id.clone(),
                             call.name.clone(),
@@ -850,13 +1363,24 @@ impl Runner {
                                 call.name
                             ),
                         );
-                        self.deliver_tool_result(call, result);
+                        self.deliver_tool_result(call, result.clone());
+                        if let Some(outcome) = self.after_tool_result(true, &result.content) {
+                            return outcome;
+                        }
                         continue;
                     }
                 };
 
                 let request = tool.permission_request(call);
-                let check = { self.permissions.lock().await.check(&request) };
+                // Plan control tools validate their own arguments and only touch
+                // harness state (plan text and step status); they never touch
+                // files, commands, or the network, so they sit outside the
+                // permission prompt boundary.
+                let check = if tool.is_control() {
+                    PermissionCheck::Allowed { source: "control" }
+                } else {
+                    self.permissions.lock().await.check(&request)
+                };
                 let allowed = match check {
                     PermissionCheck::Allowed { source } => {
                         self.record_permission_decision(
@@ -887,15 +1411,15 @@ impl Runner {
                             source: "policy".into(),
                         });
                         self.update_tool_status(&call.id, "denied");
-                        if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
-                            return self.failed(msg);
-                        }
                         let result = ToolResult::error(
                             call.id.clone(),
                             call.name.clone(),
                             format!("Permission denied: {reason}"),
                         );
-                        self.deliver_tool_result(call, result);
+                        self.deliver_tool_result(call, result.clone());
+                        if let Some(outcome) = self.after_tool_result(true, &result.content) {
+                            return outcome;
+                        }
                         false
                     }
                     PermissionCheck::NeedsApproval => {
@@ -943,6 +1467,18 @@ impl Runner {
                                 }
                             }
                         }
+                        if decision == PermissionDecision::AllowSession {
+                            for permission in &request.permissions {
+                                if let Err(err) = self
+                                    .storage
+                                    .add_session_grant(&self.session_id, *permission)
+                                {
+                                    self.warn(format!(
+                                        "Could not persist session permission grant: {err}"
+                                    ));
+                                }
+                            }
+                        }
                         self.record_permission_decision(call, &request, decision, "user");
                         self.emit(AgentEvent::PermissionDecided {
                             tool_call_id: call.id.clone(),
@@ -952,9 +1488,6 @@ impl Runner {
                         });
                         if decision == PermissionDecision::Deny {
                             self.update_tool_status(&call.id, "denied");
-                            if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
-                                return self.failed(msg);
-                            }
                             let result = ToolResult::error(
                                 call.id.clone(),
                                 call.name.clone(),
@@ -963,7 +1496,10 @@ impl Runner {
                                     call.name
                                 ),
                             );
-                            self.deliver_tool_result(call, result);
+                            self.deliver_tool_result(call, result.clone());
+                            if let Some(outcome) = self.after_tool_result(true, &result.content) {
+                                return outcome;
+                            }
                             false
                         } else {
                             if let Err(msg) = self.transition(AgentState::Executing) {
@@ -977,22 +1513,71 @@ impl Runner {
                     continue;
                 }
 
+                let external_allowed = request.permissions.contains(&PermissionClass::ExternalDir);
                 self.update_tool_status(&call.id, "running");
-                if let Err(msg) = self.transition(AgentState::WaitingForTool) {
-                    return self.failed(msg);
-                }
                 self.emit(AgentEvent::ToolStarted {
                     tool_call_id: call.id.clone(),
                     tool_name: call.name.clone(),
                     summary: request.summary.clone(),
                 });
 
+                if tool.is_control() {
+                    let outcome = self.handle_control_tool(call, &args).await;
+                    match outcome {
+                        ControlOutcome::Continue(result) => {
+                            self.update_tool_status(
+                                &call.id,
+                                if result.is_error {
+                                    "failed"
+                                } else {
+                                    "completed"
+                                },
+                            );
+                            self.deliver_tool_result(call, result.clone());
+                            if let Some(failed) =
+                                self.after_tool_result(result.is_error, &result.content)
+                            {
+                                return failed;
+                            }
+                            continue;
+                        }
+                        ControlOutcome::Stop { result, final_text } => {
+                            self.update_tool_status(&call.id, "completed");
+                            return self.finish_plan_stop(
+                                call,
+                                result,
+                                &tool_calls[index + 1..],
+                                final_text,
+                            );
+                        }
+                        ControlOutcome::Cancelled => {
+                            self.update_tool_status(&call.id, "cancelled");
+                            return self.cancel_pending_tools(&tool_calls, index, Some(call));
+                        }
+                    }
+                }
+
+                if let Err(msg) = self.transition(AgentState::WaitingForTool) {
+                    return self.failed(msg);
+                }
+
                 let tool_cancel = self.cancel.child_token();
                 let ctx = ToolContext::new(
                     self.project_root.clone(),
                     self.limits.max_output_bytes,
                     tool_cancel.clone(),
-                );
+                )
+                .with_external_dirs(external_allowed);
+                let affected = tool.affected_paths(&args);
+                let mut snapshots = if affected.is_empty() {
+                    None
+                } else {
+                    Some(journal::snapshot_before(
+                        &self.project_root,
+                        &affected,
+                        external_allowed,
+                    ))
+                };
                 enum Execution {
                     Done(Result<ToolOutput, ToolError>),
                     Timeout,
@@ -1012,6 +1597,9 @@ impl Runner {
                         }
                     }
                 };
+                if let Some(entries) = snapshots.take() {
+                    journal::record_after(&self.storage, &self.session_id, &call.id, entries);
+                }
                 let result = match execution {
                     Execution::Cancelled => {
                         self.update_tool_status(&call.id, "cancelled");
@@ -1052,13 +1640,9 @@ impl Runner {
                         )
                     }
                 };
-                self.persist_tool_result(&result);
-                self.emit(AgentEvent::ToolResult {
-                    result: result.clone(),
-                });
-                self.append_tool_message(call, &result.content);
-                if let Err(msg) = self.transition(AgentState::EvaluatingResult) {
-                    return self.failed(msg);
+                self.deliver_tool_result(call, result.clone());
+                if let Some(outcome) = self.after_tool_result(result.is_error, &result.content) {
+                    return outcome;
                 }
             }
 
@@ -1067,6 +1651,150 @@ impl Runner {
             }
         }
     }
+}
+
+fn parse_submit_plan(args: &Value) -> Result<Plan, String> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    if let Some(extra) = obj
+        .keys()
+        .find(|key| !matches!(key.as_str(), "title" | "summary" | "steps"))
+    {
+        return Err(format!("unexpected argument '{extra}'"));
+    }
+    let title = match obj.get("title") {
+        Some(Value::String(value)) if !value.trim().is_empty() => value.trim().to_string(),
+        Some(Value::String(_)) => return Err("title must not be empty".into()),
+        Some(_) => return Err("title must be a string".into()),
+        None => return Err("missing required argument 'title'".into()),
+    };
+    let summary = match obj.get("summary") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(value)) => value.clone(),
+        Some(_) => return Err("summary must be a string".into()),
+    };
+    let raw_steps = match obj.get("steps") {
+        Some(Value::Array(steps)) => steps,
+        Some(_) => return Err("steps must be an array".into()),
+        None => return Err("missing required argument 'steps'".into()),
+    };
+    if raw_steps.len() > Plan::MAX_STEPS {
+        return Err(format!(
+            "plan must contain at most {} steps",
+            Plan::MAX_STEPS
+        ));
+    }
+    let mut steps = Vec::with_capacity(raw_steps.len());
+    for (index, raw) in raw_steps.iter().enumerate() {
+        let number = index + 1;
+        let step = raw
+            .as_object()
+            .ok_or_else(|| format!("step {number} must be an object"))?;
+        if let Some(extra) = step.keys().find(|key| {
+            !matches!(
+                key.as_str(),
+                "title" | "description" | "target_files" | "rationale" | "done_check"
+            )
+        }) {
+            return Err(format!("step {number} has unexpected argument '{extra}'"));
+        }
+        let field = |name: &str| -> Result<String, String> {
+            match step.get(name) {
+                Some(Value::String(value)) if !value.trim().is_empty() => {
+                    Ok(value.trim().to_string())
+                }
+                Some(Value::String(_)) => Err(format!("step {number} {name} must not be empty")),
+                Some(_) => Err(format!("step {number} {name} must be a string")),
+                None => Err(format!(
+                    "step {number} is missing required argument '{name}'"
+                )),
+            }
+        };
+        let description = match step.get("description") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(value)) => value.clone(),
+            Some(_) => return Err(format!("step {number} description must be a string")),
+        };
+        let target_files = match step.get("target_files") {
+            Some(Value::Array(files)) => {
+                let mut out = Vec::with_capacity(files.len());
+                for file in files {
+                    match file {
+                        Value::String(value) if !value.trim().is_empty() => {
+                            out.push(value.trim().to_string())
+                        }
+                        Value::String(_) => {
+                            return Err(format!("step {number} contains an empty target file"))
+                        }
+                        _ => {
+                            return Err(format!("step {number} target_files must contain strings"))
+                        }
+                    }
+                }
+                out
+            }
+            Some(_) => return Err(format!("step {number} target_files must be an array")),
+            None => {
+                return Err(format!(
+                    "step {number} is missing required argument 'target_files'"
+                ))
+            }
+        };
+        steps.push(PlanStep {
+            title: field("title")?,
+            description,
+            target_files,
+            rationale: field("rationale")?,
+            done_check: field("done_check")?,
+            status: PlanStepStatus::Pending,
+        });
+    }
+    let plan = Plan {
+        title,
+        summary,
+        steps,
+        status: PlanStatus::Proposed,
+    };
+    plan.validate()?;
+    Ok(plan)
+}
+
+fn parse_update_plan_step(args: &Value) -> Result<(usize, PlanStepStatus, String), String> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())?;
+    if let Some(extra) = obj
+        .keys()
+        .find(|key| !matches!(key.as_str(), "step" | "status" | "note"))
+    {
+        return Err(format!("unexpected argument '{extra}'"));
+    }
+    let step = match obj.get("step") {
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .filter(|value| *value >= 1 && *value <= 1_000)
+            .ok_or_else(|| "'step' must be a positive integer".to_string())?
+            as usize,
+        Some(_) => return Err("'step' must be a positive integer".into()),
+        None => return Err("missing required argument 'step'".into()),
+    };
+    let status_text = match obj.get("status") {
+        Some(Value::String(value)) => value.clone(),
+        Some(_) => return Err("'status' must be a string".into()),
+        None => return Err("missing required argument 'status'".into()),
+    };
+    let status = status_text.parse::<PlanStepStatus>()?;
+    if status == PlanStepStatus::Pending {
+        return Err("'pending' is not a valid update status".into());
+    }
+    let note = match obj.get("note") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(value)) if value.chars().count() <= 2_000 => value.clone(),
+        Some(Value::String(_)) => return Err("'note' must be at most 2000 characters".into()),
+        Some(_) => return Err("'note' must be a string".into()),
+    };
+    Ok((step, status, note))
 }
 
 /// Coarse request-size estimate: one token per four bytes plus message

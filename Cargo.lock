@@ -181,6 +181,8 @@ name = "aurel-context"
 version = "0.1.0"
 dependencies = [
  "aurel-config",
+ "aurel-protocol",
+ "aurel-tools",
  "serde",
  "tempfile",
 ]

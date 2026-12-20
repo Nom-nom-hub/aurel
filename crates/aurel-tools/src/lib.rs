@@ -1,16 +1,30 @@
 //! Tool boundary for AUREL.
 //!
 //! Every tool declares the permission classes it needs, describes itself with
-//! JSON Schema and treats all file contents and tool output as untrusted data.
-//! Phase 2 ships two real read-only tools: `read_file` and `list_dir`.
+//! JSON Schema, validates arguments strictly, bounds output and runtime, and
+//! treats all file contents and tool output as untrusted data.
+
+mod basic;
+mod command;
+mod control;
+mod fs_tools;
+pub mod walk;
+
+pub use basic::{GlobTool, GrepTool, ListDirTool, ReadFileTool};
+pub use command::{
+    shell_invocation, GitAddTool, GitCheckoutBranchTool, GitCommitTool, GitDiffTool, GitLogTool,
+    GitStatusTool, RunCommandTool,
+};
+pub use control::{SubmitPlanTool, UpdatePlanStepTool};
+pub use fs_tools::{CreateDirTool, DeletePathTool, EditFileTool, WriteFileTool};
+pub use walk::{collect_project_files, language_for_path, WalkedFile};
 
 use async_trait::async_trait;
 use aurel_protocol::{PermissionClass, PermissionRequest, ToolCall, ToolDefinition};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 /// Errors returned by tool execution. Messages are safe to show to the model.
@@ -34,6 +48,14 @@ pub enum ToolError {
     Io(String),
     #[error("tool execution was cancelled")]
     Cancelled,
+    #[error("target text was not found in {0}")]
+    TargetNotFound(String),
+    #[error("target text is ambiguous in {path}: {occurrences} occurrences; provide more context")]
+    AmbiguousTarget { path: String, occurrences: usize },
+    #[error("command failed: {0}")]
+    CommandFailed(String),
+    #[error("unsafe path: {0}")]
+    UnsafePath(String),
 }
 
 /// Runtime context passed to tools. The project root is canonicalized when
@@ -43,6 +65,7 @@ pub struct ToolContext {
     project_root: PathBuf,
     max_output_bytes: usize,
     cancel: CancellationToken,
+    external_dirs_allowed: bool,
 }
 
 impl ToolContext {
@@ -55,7 +78,23 @@ impl ToolContext {
             project_root: project_root.into(),
             max_output_bytes,
             cancel,
+            external_dirs_allowed: false,
         }
+    }
+
+    /// Allow mutation tools to touch paths outside the project root. The
+    /// agent sets this only after the external-directories permission passed.
+    pub fn with_external_dirs(mut self, allowed: bool) -> Self {
+        self.external_dirs_allowed = allowed;
+        self
+    }
+
+    pub fn set_external_dirs_allowed(&mut self, allowed: bool) {
+        self.external_dirs_allowed = allowed;
+    }
+
+    pub fn external_dirs_allowed(&self) -> bool {
+        self.external_dirs_allowed
     }
 
     pub fn project_root(&self) -> &Path {
@@ -90,11 +129,27 @@ pub trait Tool: Send + Sync {
     /// Short description of the activity, shown before execution.
     fn summarize(&self, args: &Value) -> String;
 
+    /// Short risk line shown in the approval panel and stored in the request.
+    fn risk(&self, args: &Value) -> String {
+        risk_for_permissions(&self.required_permissions(args))
+    }
+
+    /// Raw path arguments touched by a mutating tool. The agent uses these to
+    /// snapshot pre-images and post-images in the patch journal.
+    fn affected_paths(&self, _args: &Value) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Control tools are handled by the agent loop and never execute directly.
+    fn is_control(&self) -> bool {
+        false
+    }
+
     /// Build the complete permission request for a call. Arguments are parsed
     /// best-effort; malformed arguments still require the tool's permission.
     fn permission_request(&self, call: &ToolCall) -> PermissionRequest {
         let args = call.parsed_arguments().unwrap_or(Value::Null);
-        let detail: String = call.arguments.chars().take(600).collect();
+        let detail: String = call.arguments.chars().take(1000).collect();
         PermissionRequest {
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),
@@ -105,10 +160,38 @@ pub trait Tool: Send + Sync {
             } else {
                 Some(detail)
             },
+            risk: self.risk(&args),
         }
     }
 
     async fn execute(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError>;
+}
+
+pub(crate) fn risk_for_permissions(permissions: &[PermissionClass]) -> String {
+    let mut parts = Vec::new();
+    for permission in permissions {
+        let text = match permission {
+            PermissionClass::ReadProject => "reads project files",
+            PermissionClass::WriteProject => {
+                "changes project files (journaled and reversible with /undo)"
+            }
+            PermissionClass::Delete => {
+                "deletes project files (journaled and reversible with /undo)"
+            }
+            PermissionClass::RunCommand => "runs a local command; it can change files or state",
+            PermissionClass::InstallDeps => "changes installed dependencies",
+            PermissionClass::ModifyGit => "changes Git state (index, commits, or branch)",
+            PermissionClass::Network => "uses the network",
+            PermissionClass::ExternalDir => "touches paths outside the project root",
+            PermissionClass::McpTool => "calls an MCP tool",
+        };
+        parts.push(text);
+    }
+    if parts.is_empty() {
+        "no permission declared; denied by default".into()
+    } else {
+        format!("This tool {}.", parts.join("; it "))
+    }
 }
 
 /// Deterministically ordered registry of tools available to the agent.
@@ -122,11 +205,26 @@ impl ToolRegistry {
         Self::default()
     }
 
-    /// Registry with the Phase 2 built-in tools.
+    /// Registry with all built-in Phase 3 tools.
     pub fn with_builtin_tools() -> Self {
         let mut registry = Self::new();
         registry.register(Arc::new(ReadFileTool));
         registry.register(Arc::new(ListDirTool));
+        registry.register(Arc::new(GlobTool));
+        registry.register(Arc::new(GrepTool));
+        registry.register(Arc::new(WriteFileTool));
+        registry.register(Arc::new(EditFileTool));
+        registry.register(Arc::new(CreateDirTool));
+        registry.register(Arc::new(DeletePathTool));
+        registry.register(Arc::new(RunCommandTool));
+        registry.register(Arc::new(GitStatusTool));
+        registry.register(Arc::new(GitDiffTool));
+        registry.register(Arc::new(GitLogTool));
+        registry.register(Arc::new(GitAddTool));
+        registry.register(Arc::new(GitCommitTool));
+        registry.register(Arc::new(GitCheckoutBranchTool));
+        registry.register(Arc::new(SubmitPlanTool));
+        registry.register(Arc::new(UpdatePlanStepTool));
         registry
     }
 
@@ -168,238 +266,129 @@ impl ToolRegistry {
     }
 }
 
-/// Read a UTF-8 text file inside the project root.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ReadFileTool;
+// ---------------------------------------------------------------------------
+// Shared argument, path and output helpers
+// ---------------------------------------------------------------------------
 
-#[async_trait]
-impl Tool for ReadFileTool {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition {
-            name: "read_file".into(),
-            description: "Read a UTF-8 text file inside the project. Use a path relative to the project root."
-                .into(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "File path relative to the project root, for example src/main.rs."
-                    }
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }),
+pub(crate) fn required_object<'a>(
+    args: &'a Value,
+    tool: &str,
+) -> Result<&'a Map<String, Value>, ToolError> {
+    args.as_object().ok_or_else(|| {
+        ToolError::InvalidArguments(format!("{tool} arguments must be a JSON object"))
+    })
+}
+
+pub(crate) fn check_keys(obj: &Map<String, Value>, allowed: &[&str]) -> Result<(), ToolError> {
+    for key in obj.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(ToolError::InvalidArguments(format!(
+                "unexpected argument '{key}'"
+            )));
         }
     }
+    Ok(())
+}
 
-    fn required_permissions(&self, _args: &Value) -> Vec<PermissionClass> {
-        vec![PermissionClass::ReadProject]
-    }
-
-    fn summarize(&self, args: &Value) -> String {
-        match args.get("path").and_then(Value::as_str) {
-            Some(path) => format!("Read {path}"),
-            None => "Read file".into(),
-        }
-    }
-
-    async fn execute(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        if ctx.cancel.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        let path = required_path_arg(&args)?;
-        let resolved = resolve_existing_in_project(&ctx.project_root, &path).await?;
-        let metadata = tokio::fs::metadata(&resolved)
-            .await
-            .map_err(|e| map_io_error(&path, e))?;
-        if metadata.is_dir() {
-            return Err(ToolError::IsADirectory(path));
-        }
-
-        let limit = ctx.max_output_bytes;
-        let file = tokio::fs::File::open(&resolved)
-            .await
-            .map_err(|e| map_io_error(&path, e))?;
-        let mut bytes = Vec::new();
-        file.take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|e| ToolError::Io(format!("could not read {path}: {e}")))?;
-        if ctx.cancel.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-
-        let truncated = bytes.len() > limit;
-        let slice = if truncated {
-            &bytes[..limit]
-        } else {
-            &bytes[..]
-        };
-        let text = match std::str::from_utf8(slice) {
-            Ok(text) => text,
-            Err(err) if truncated && err.error_len().is_none() => {
-                // The output limit cut a multi-byte character; keep valid text.
-                std::str::from_utf8(&slice[..err.valid_up_to()]).unwrap_or("")
-            }
-            Err(_) => return Err(ToolError::NotText(path)),
-        };
-        let mut content = text.to_string();
-        if truncated {
-            content.push_str(&format!(
-                "\n... [truncated: output limit of {limit} bytes reached]"
-            ));
-        }
-        Ok(ToolOutput { content, truncated })
+pub(crate) fn required_string(obj: &Map<String, Value>, key: &str) -> Result<String, ToolError> {
+    match obj.get(key) {
+        Some(Value::String(value)) if !value.trim().is_empty() => Ok(value.clone()),
+        Some(Value::String(_)) => Err(ToolError::InvalidArguments(format!(
+            "'{key}' must not be empty"
+        ))),
+        Some(_) => Err(ToolError::InvalidArguments(format!(
+            "'{key}' must be a string"
+        ))),
+        None => Err(ToolError::InvalidArguments(format!(
+            "missing required argument '{key}'"
+        ))),
     }
 }
 
-/// List entries in a directory inside the project root.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ListDirTool;
-
-const MAX_DIR_ENTRIES: usize = 5_000;
-
-#[async_trait]
-impl Tool for ListDirTool {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition {
-            name: "list_dir".into(),
-            description:
-                "List files and directories inside a project directory. Directories end with '/'."
-                    .into(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Directory path relative to the project root. Defaults to '.'."
-                    }
-                },
-                "additionalProperties": false
-            }),
-        }
+/// Like `required_string`, but allows an empty string (for example new_string
+/// in edit_file or empty file content).
+pub(crate) fn required_string_allow_empty(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> Result<String, ToolError> {
+    match obj.get(key) {
+        Some(Value::String(value)) => Ok(value.clone()),
+        Some(_) => Err(ToolError::InvalidArguments(format!(
+            "'{key}' must be a string"
+        ))),
+        None => Err(ToolError::InvalidArguments(format!(
+            "missing required argument '{key}'"
+        ))),
     }
+}
 
-    fn required_permissions(&self, _args: &Value) -> Vec<PermissionClass> {
-        vec![PermissionClass::ReadProject]
+pub(crate) fn optional_string(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, ToolError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        Some(_) => Err(ToolError::InvalidArguments(format!(
+            "'{key}' must be a string"
+        ))),
     }
+}
 
-    fn summarize(&self, args: &Value) -> String {
-        let path = args.get("path").and_then(Value::as_str).unwrap_or(".");
-        format!("List {path}")
+pub(crate) fn optional_bool(
+    obj: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<bool>, ToolError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(ToolError::InvalidArguments(format!(
+            "'{key}' must be a boolean"
+        ))),
     }
+}
 
-    async fn execute(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        if ctx.cancel.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        let path = match args.get("path") {
-            None | Some(Value::Null) => ".".to_string(),
-            Some(Value::String(s)) if s.trim().is_empty() => ".".to_string(),
-            Some(Value::String(s)) => s.clone(),
-            Some(_) => {
-                return Err(ToolError::InvalidArguments(
-                    "'path' must be a string".into(),
-                ))
-            }
-        };
-        let resolved = resolve_existing_in_project(&ctx.project_root, &path).await?;
-        let metadata = tokio::fs::metadata(&resolved)
-            .await
-            .map_err(|e| map_io_error(&path, e))?;
-        if !metadata.is_dir() {
-            return Err(ToolError::NotADirectory(path));
-        }
+pub(crate) fn optional_u64(obj: &Map<String, Value>, key: &str) -> Result<Option<u64>, ToolError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => number.as_u64().map(Some).ok_or_else(|| {
+            ToolError::InvalidArguments(format!("'{key}' must be a positive integer"))
+        }),
+        Some(_) => Err(ToolError::InvalidArguments(format!(
+            "'{key}' must be a positive integer"
+        ))),
+    }
+}
 
-        let mut reader = tokio::fs::read_dir(&resolved)
-            .await
-            .map_err(|e| map_io_error(&path, e))?;
-        let mut entries: Vec<String> = Vec::new();
-        let mut hit_entry_limit = false;
-        while let Some(entry) = reader
-            .next_entry()
-            .await
-            .map_err(|e| ToolError::Io(format!("could not read directory {path}: {e}")))?
+/// Returns true when a requested path is absolute or tries to leave the
+/// project root through `..`. Mutation tools use this to decide whether the
+/// external-directories permission is required.
+pub fn is_external_candidate(requested: &str) -> bool {
+    let candidate = Path::new(requested);
+    if candidate.is_absolute() || requested.starts_with('/') || requested.starts_with('\\') {
+        return true;
+    }
+    candidate
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+}
+
+pub(crate) fn is_git_path(requested: &str, resolved: &Path, root: &Path) -> bool {
+    if Path::new(requested)
+        .components()
+        .any(|c| matches!(c, Component::Normal(name) if name == ".git"))
+    {
+        return true;
+    }
+    if let Ok(rel) = resolved.strip_prefix(root) {
+        if rel
+            .components()
+            .any(|c| matches!(c, Component::Normal(name) if name == ".git"))
         {
-            if ctx.cancel.is_cancelled() {
-                return Err(ToolError::Cancelled);
-            }
-            if entries.len() >= MAX_DIR_ENTRIES {
-                hit_entry_limit = true;
-                break;
-            }
-            let file_name = entry.file_name().to_string_lossy().to_string();
-            let file_type = entry
-                .file_type()
-                .await
-                .map_err(|e| ToolError::Io(format!("could not inspect entry {file_name}: {e}")))?;
-            let is_dir = file_type.is_dir()
-                || (file_type.is_symlink()
-                    && tokio::fs::metadata(entry.path())
-                        .await
-                        .map(|m| m.is_dir())
-                        .unwrap_or(false));
-            entries.push(if is_dir {
-                format!("{file_name}/")
-            } else {
-                file_name
-            });
+            return true;
         }
-        entries.sort();
-
-        let limit = ctx.max_output_bytes;
-        let mut output = String::new();
-        let mut truncated = hit_entry_limit;
-        for entry in entries {
-            let extra = if output.is_empty() {
-                entry.len()
-            } else {
-                entry.len() + 1
-            };
-            if output.len() + extra > limit {
-                truncated = true;
-                break;
-            }
-            if !output.is_empty() {
-                output.push('\n');
-            }
-            output.push_str(&entry);
-        }
-        if truncated {
-            output.push_str("\n... [truncated: output limit reached]");
-        }
-        if output.is_empty() && !truncated {
-            output.push_str("(empty directory)");
-        }
-        Ok(ToolOutput {
-            content: output,
-            truncated,
-        })
     }
-}
-
-fn required_path_arg(args: &Value) -> Result<String, ToolError> {
-    let obj = args
-        .as_object()
-        .ok_or_else(|| ToolError::InvalidArguments("arguments must be a JSON object".into()))?;
-    if let Some(extra) = obj.keys().find(|key| key.as_str() != "path") {
-        return Err(ToolError::InvalidArguments(format!(
-            "unexpected argument '{extra}'"
-        )));
-    }
-    match obj.get("path") {
-        Some(Value::String(path)) if !path.trim().is_empty() => Ok(path.clone()),
-        Some(Value::String(_)) => Err(ToolError::InvalidArguments(
-            "'path' must not be empty".into(),
-        )),
-        Some(_) => Err(ToolError::InvalidArguments(
-            "'path' must be a string".into(),
-        )),
-        None => Err(ToolError::InvalidArguments(
-            "missing required argument 'path'".into(),
-        )),
-    }
+    false
 }
 
 /// Resolve a user-supplied relative path inside `root`, rejecting absolute
@@ -438,6 +427,103 @@ pub async fn resolve_existing_in_project(
     Ok(resolved)
 }
 
+/// Resolve a path for a mutating tool. Inside-project paths are canonicalized
+/// through their nearest existing ancestor so symlink escapes are refused.
+/// External paths are allowed only when `allow_external` is true.
+pub(crate) async fn resolve_mutation_target(
+    root: &Path,
+    requested: &str,
+    allow_external: bool,
+) -> Result<PathBuf, ToolError> {
+    let candidate = Path::new(requested);
+    let external = is_external_candidate(requested);
+    if external && !allow_external {
+        if candidate.is_absolute() || requested.starts_with('/') || requested.starts_with('\\') {
+            return Err(ToolError::AbsolutePath(requested.to_string()));
+        }
+        return Err(ToolError::OutsideProject(requested.to_string()));
+    }
+    if !external {
+        for component in candidate.components() {
+            match component {
+                Component::Normal(_) | Component::CurDir => {}
+                Component::ParentDir => {
+                    return Err(ToolError::OutsideProject(requested.to_string()))
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(ToolError::AbsolutePath(requested.to_string()))
+                }
+            }
+        }
+    }
+    if is_git_path(requested, Path::new(""), root) {
+        return Err(ToolError::UnsafePath(format!(
+            "refusing to modify Git metadata path '{requested}'"
+        )));
+    }
+    let canonical_root = tokio::fs::canonicalize(root).await.map_err(|e| {
+        ToolError::Io(format!(
+            "could not resolve project root {}: {e}",
+            root.display()
+        ))
+    })?;
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        canonical_root.join(candidate)
+    };
+
+    // Find the nearest existing ancestor and canonicalize it. This catches a
+    // symlinked parent that points outside the project.
+    let mut existing = joined.as_path();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if tokio::fs::symlink_metadata(existing).await.is_ok() {
+            break;
+        }
+        let Some(name) = existing.file_name() else {
+            return Err(ToolError::InvalidArguments(format!(
+                "invalid path '{requested}'"
+            )));
+        };
+        suffix.push(name.to_os_string());
+        match existing.parent() {
+            Some(parent) => existing = parent,
+            None => {
+                return Err(ToolError::InvalidArguments(format!(
+                    "invalid path '{requested}'"
+                )))
+            }
+        }
+    }
+    let canonical_ancestor = tokio::fs::canonicalize(existing)
+        .await
+        .map_err(|e| map_io_error(requested, e))?;
+    if !external && !canonical_ancestor.starts_with(&canonical_root) {
+        return Err(ToolError::OutsideProject(requested.to_string()));
+    }
+    let mut target = canonical_ancestor;
+    for part in suffix.iter().rev() {
+        target.push(part);
+    }
+    // If the final target itself exists as a symlink, canonicalize it too.
+    if tokio::fs::symlink_metadata(&target).await.is_ok() {
+        let canonical_target = tokio::fs::canonicalize(&target)
+            .await
+            .map_err(|e| map_io_error(requested, e))?;
+        if !external && !canonical_target.starts_with(&canonical_root) {
+            return Err(ToolError::OutsideProject(requested.to_string()));
+        }
+        target = canonical_target;
+    }
+    if is_git_path(requested, &target, &canonical_root) {
+        return Err(ToolError::UnsafePath(format!(
+            "refusing to modify Git metadata path '{requested}'"
+        )));
+    }
+    Ok(target)
+}
+
 fn map_io_error(path: &str, err: std::io::Error) -> ToolError {
     match err.kind() {
         std::io::ErrorKind::NotFound => ToolError::NotFound(path.to_string()),
@@ -448,245 +534,185 @@ fn map_io_error(path: &str, err: std::io::Error) -> ToolError {
     }
 }
 
+/// Truncate text on a UTF-8 boundary and append a visible notice when cut.
+pub(crate) fn cap_output(text: &str, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text.to_string(), false);
+    }
+    let mut cut = limit;
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    (format!("{}\n... [truncated]", &text[..cut]), true)
+}
+
+/// Truncate text to a UTF-8 boundary without adding a notice.
+pub(crate) fn truncate_utf8(text: &str, limit: usize) -> (&str, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    let mut cut = limit;
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    (&text[..cut], true)
+}
+
+/// Build a ToolDefinition helper for the built-in tools.
+pub(crate) fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
+    ToolDefinition {
+        name: name.into(),
+        description: description.into(),
+        parameters,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn ctx(root: &Path, limit: usize) -> ToolContext {
         ToolContext::new(root, limit, CancellationToken::new())
     }
 
-    fn write(root: &Path, rel: &str, content: &[u8]) {
-        let path = root.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(path, content).unwrap();
-    }
-
     #[test]
-    fn builtin_registry_exposes_stable_tools() {
+    fn builtin_registry_exposes_phase_three_tools_in_stable_order() {
         let registry = ToolRegistry::with_builtin_tools();
-        assert_eq!(registry.len(), 2);
+        assert_eq!(registry.len(), 17);
         assert_eq!(
             registry.names(),
-            vec!["list_dir".to_string(), "read_file".to_string()]
+            vec![
+                "create_dir",
+                "delete_path",
+                "edit_file",
+                "git_add",
+                "git_checkout_branch",
+                "git_commit",
+                "git_diff",
+                "git_log",
+                "git_status",
+                "glob",
+                "grep",
+                "list_dir",
+                "read_file",
+                "run_command",
+                "submit_plan",
+                "update_plan_step",
+                "write_file",
+            ]
         );
-        assert!(registry.get("read_file").is_some());
-        assert!(registry.get("list_dir").is_some());
-        assert!(registry.get("run_command").is_none());
         let defs = registry.definitions();
-        assert_eq!(defs[0].name, "list_dir");
-        assert_eq!(defs[1].parameters["required"][0], "path");
-        assert_eq!(defs[1].parameters["additionalProperties"], false);
+        let read = defs.iter().find(|d| d.name == "read_file").unwrap();
+        assert_eq!(read.parameters["additionalProperties"], false);
+        let submit = defs.iter().find(|d| d.name == "submit_plan").unwrap();
+        assert!(submit.description.contains("plan"));
     }
 
     #[test]
-    fn tool_permission_requests_are_read_only() {
-        let tool = ReadFileTool;
-        let call = ToolCall::new("c1", "read_file", r#"{"path":"README.md"}"#);
+    fn control_tools_are_flagged_and_have_no_direct_execution() {
+        let registry = ToolRegistry::with_builtin_tools();
+        assert!(registry.get("submit_plan").unwrap().is_control());
+        assert!(registry.get("update_plan_step").unwrap().is_control());
+        assert!(!registry.get("read_file").unwrap().is_control());
+    }
+
+    #[test]
+    fn permission_request_includes_risk_and_bounded_detail() {
+        let tool = WriteFileTool;
+        let long = "x".repeat(2000);
+        let call = ToolCall::new(
+            "c1",
+            "write_file",
+            json!({"path": "notes.txt", "content": long}).to_string(),
+        );
         let req = tool.permission_request(&call);
-        assert_eq!(req.permissions, vec![PermissionClass::ReadProject]);
-        assert_eq!(req.summary, "Read README.md");
-        let bad = ToolCall::new("c2", "read_file", "not json");
-        let req = tool.permission_request(&bad);
-        assert_eq!(req.permissions, vec![PermissionClass::ReadProject]);
+        assert_eq!(req.permissions, vec![PermissionClass::WriteProject]);
+        assert!(req.risk.contains("journaled"));
+        assert!(req.detail.as_ref().unwrap().chars().count() <= 1000);
+        assert_eq!(req.summary, "Write notes.txt");
+    }
+
+    #[test]
+    fn external_candidate_detection_handles_absolute_and_parent_paths() {
+        assert!(is_external_candidate("/tmp/x"));
+        assert!(is_external_candidate("\\tmp\\x"));
+        assert!(is_external_candidate("../x"));
+        assert!(is_external_candidate("a/../../x"));
+        assert!(!is_external_candidate("src/main.rs"));
+        assert!(!is_external_candidate("./src/main.rs"));
+    }
+
+    #[test]
+    fn cap_output_respects_utf8_and_adds_notice() {
+        let (text, truncated) = cap_output("héllo", 2);
+        assert!(truncated);
+        assert!(text.starts_with('h'));
+        assert!(text.contains("truncated"));
+        let (text, truncated) = cap_output("abc", 10);
+        assert!(!truncated);
+        assert_eq!(text, "abc");
     }
 
     #[tokio::test]
-    async fn read_file_reads_project_text() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "README.md", b"# Demo\nhello\n");
-        let out = ReadFileTool
-            .execute(json!({"path": "README.md"}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap();
-        assert_eq!(out.content, "# Demo\nhello\n");
-        assert!(!out.truncated);
-    }
-
-    #[tokio::test]
-    async fn read_file_truncates_at_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "big.txt", b"abcdefghij");
-        let out = ReadFileTool
-            .execute(json!({"path": "big.txt"}), &ctx(dir.path(), 4))
-            .await
-            .unwrap();
-        assert!(out.truncated);
-        assert!(out.content.starts_with("abcd\n"));
-        assert!(out.content.contains("truncated"));
-    }
-
-    #[tokio::test]
-    async fn read_file_truncation_keeps_utf8_boundary() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "utf8.txt", "héllo".as_bytes());
-        // 'h' is 1 byte, 'é' is 2 bytes. A 2-byte limit cuts 'é'.
-        let out = ReadFileTool
-            .execute(json!({"path": "utf8.txt"}), &ctx(dir.path(), 2))
-            .await
-            .unwrap();
-        assert!(out.truncated);
-        assert!(out.content.starts_with("h\n"));
-    }
-
-    #[tokio::test]
-    async fn read_file_rejects_parent_traversal_and_absolute_paths() {
+    async fn existing_path_resolution_rejects_escapes() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        write(outside.path(), "secret.txt", b"top secret");
-        let outside_path = outside.path().join("secret.txt");
-        let abs = outside_path.to_string_lossy().to_string();
-
-        let err = ReadFileTool
-            .execute(json!({"path": "../secret.txt"}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::OutsideProject(_)));
-
-        let err = ReadFileTool
-            .execute(json!({"path": abs}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::AbsolutePath(_)));
+        std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+        let abs = outside
+            .path()
+            .join("secret.txt")
+            .to_string_lossy()
+            .to_string();
+        assert!(matches!(
+            resolve_existing_in_project(dir.path(), "../secret.txt").await,
+            Err(ToolError::OutsideProject(_))
+        ));
+        assert!(matches!(
+            resolve_existing_in_project(dir.path(), &abs).await,
+            Err(ToolError::AbsolutePath(_))
+        ));
+        assert!(matches!(
+            resolve_existing_in_project(dir.path(), "missing.txt").await,
+            Err(ToolError::NotFound(_))
+        ));
+        let _ = ctx(dir.path(), 1024);
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn read_file_rejects_symlink_escape() {
-        use std::os::unix::fs::symlink;
+    async fn mutation_resolution_refuses_symlink_escape_unless_external_allowed() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        write(outside.path(), "secret.txt", b"top secret");
-        symlink(
-            outside.path().join("secret.txt"),
-            dir.path().join("link.txt"),
-        )
-        .unwrap();
-        let err = ReadFileTool
-            .execute(json!({"path": "link.txt"}), &ctx(dir.path(), 1024))
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        let err = resolve_mutation_target(dir.path(), "link/new.txt", false)
             .await
             .unwrap_err();
         assert!(matches!(err, ToolError::OutsideProject(_)));
+        // A plain relative path is never treated as external, even when the
+        // external flag is set.
+        assert!(resolve_mutation_target(dir.path(), "link/new.txt", true)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
-    async fn read_file_reports_missing_directory_and_binary() {
+    async fn mutation_resolution_handles_existing_and_new_paths() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("sub")).unwrap();
-        write(dir.path(), "binary.bin", &[0xff, 0xfe, 0xfd]);
-
-        let err = ReadFileTool
-            .execute(json!({"path": "missing.txt"}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::NotFound(_)));
-
-        let err = ReadFileTool
-            .execute(json!({"path": "sub"}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::IsADirectory(_)));
-
-        let err = ReadFileTool
-            .execute(json!({"path": "binary.bin"}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::NotText(_)));
-    }
-
-    #[tokio::test]
-    async fn read_file_validates_arguments() {
-        let dir = tempfile::tempdir().unwrap();
-        for args in [
-            json!({}),
-            json!({"path": 5}),
-            json!({"path": ""}),
-            json!({"path": "a", "x": 1}),
-        ] {
-            let err = ReadFileTool
-                .execute(args, &ctx(dir.path(), 1024))
-                .await
-                .unwrap_err();
-            assert!(matches!(err, ToolError::InvalidArguments(_)));
-        }
-    }
-
-    #[tokio::test]
-    async fn list_dir_sorts_directories_with_slash_and_files() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "z.txt", b"z");
-        write(dir.path(), "a.txt", b"a");
-        std::fs::create_dir(dir.path().join("src")).unwrap();
-        let out = ListDirTool
-            .execute(json!({"path": "."}), &ctx(dir.path(), 1024))
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let new_file = resolve_mutation_target(dir.path(), "src/new/file.txt", false)
             .await
             .unwrap();
-        assert_eq!(out.content, "a.txt\nsrc/\nz.txt");
-        assert!(!out.truncated);
-    }
-
-    #[tokio::test]
-    async fn list_dir_defaults_to_root_and_handles_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let out = ListDirTool
-            .execute(json!({}), &ctx(dir.path(), 1024))
+        assert_eq!(new_file, root.join("src/new/file.txt"));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/old.txt"), "old").unwrap();
+        let old = resolve_mutation_target(dir.path(), "src/old.txt", false)
             .await
             .unwrap();
-        assert_eq!(out.content, "(empty directory)");
-    }
-
-    #[tokio::test]
-    async fn list_dir_truncates_and_denies_escape() {
-        let dir = tempfile::tempdir().unwrap();
-        for i in 0..20 {
-            write(dir.path(), &format!("file_{i:02}.txt"), b"x");
-        }
-        let out = ListDirTool
-            .execute(json!({"path": "."}), &ctx(dir.path(), 16))
-            .await
-            .unwrap();
-        assert!(out.truncated);
-        assert!(out.content.contains("truncated"));
-        assert!(out.content.len() <= 16 + 40);
-        assert!(!out.content.contains("file_19"));
-
-        let err = ListDirTool
-            .execute(json!({"path": ".."}), &ctx(dir.path(), 1024))
+        assert_eq!(old, root.join("src/old.txt"));
+        let git = resolve_mutation_target(dir.path(), ".git/config", false)
             .await
             .unwrap_err();
-        assert!(matches!(err, ToolError::OutsideProject(_)));
-    }
-
-    #[tokio::test]
-    async fn list_dir_rejects_file() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "a.txt", b"a");
-        let err = ListDirTool
-            .execute(json!({"path": "a.txt"}), &ctx(dir.path(), 1024))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::NotADirectory(_)));
-    }
-
-    #[tokio::test]
-    async fn cancelled_context_stops_tools() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "a.txt", b"a");
-        let cancel = CancellationToken::new();
-        cancel.cancel();
-        let context = ToolContext::new(dir.path(), 1024, cancel);
-        assert_eq!(
-            ReadFileTool
-                .execute(json!({"path": "a.txt"}), &context)
-                .await
-                .unwrap_err(),
-            ToolError::Cancelled
-        );
-        assert_eq!(
-            ListDirTool.execute(json!({}), &context).await.unwrap_err(),
-            ToolError::Cancelled
-        );
+        assert!(matches!(git, ToolError::UnsafePath(_)));
     }
 }

@@ -2,7 +2,9 @@
 //! Ratatui frame, which keeps layout testable without a real terminal.
 
 use crate::theme::Theme;
-use aurel_protocol::{AgentState, ExecutionMode, PermissionClass, PermissionRequest, TokenUsage};
+use aurel_protocol::{
+    AgentState, ExecutionMode, PermissionClass, PermissionRequest, Plan, PlanStepStatus, TokenUsage,
+};
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -16,6 +18,7 @@ pub enum ItemKind {
     User,
     Assistant,
     Plan,
+    Diff,
     Tool,
     Permission,
     Result { error: bool },
@@ -55,6 +58,7 @@ pub struct PermissionView {
     pub summary: String,
     pub permissions: Vec<PermissionClass>,
     pub detail: Option<String>,
+    pub risk: String,
     /// 0 = allow for session, 1 = allow for project, 2 = deny.
     pub selected: usize,
 }
@@ -66,12 +70,65 @@ impl PermissionView {
             summary: request.summary.clone(),
             permissions: request.permissions.clone(),
             detail: request.detail.clone(),
+            risk: request.risk.clone(),
             selected: selected.min(2),
         }
     }
 
     pub fn option_labels() -> [&'static str; 3] {
         ["1 Allow for session", "2 Allow for project", "3 Deny"]
+    }
+}
+
+/// One step shown in the plan approval panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanStepView {
+    pub title: String,
+    pub files: String,
+    pub rationale: String,
+    pub done_check: String,
+    pub status: PlanStepStatus,
+}
+
+/// View of a pending plan approval request rendered above the input box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanView {
+    pub title: String,
+    pub summary: String,
+    pub steps: Vec<PlanStepView>,
+    pub more_steps: usize,
+    /// 0 = approve, 1 = edit (stop and request changes), 2 = reject.
+    pub selected: usize,
+}
+
+impl PlanView {
+    pub const MAX_PANEL_STEPS: usize = 4;
+
+    pub fn from_plan(plan: &Plan, selected: usize) -> Self {
+        let steps = plan
+            .steps
+            .iter()
+            .take(Self::MAX_PANEL_STEPS)
+            .map(|step| PlanStepView {
+                title: step.title.clone(),
+                files: step.target_files.join(", "),
+                rationale: step.rationale.clone(),
+                done_check: step.done_check.clone(),
+                status: step.status,
+            })
+            .collect::<Vec<_>>();
+        let more_steps = plan.steps.len().saturating_sub(steps.len());
+        Self {
+            title: plan.title.clone(),
+            summary: plan.summary.clone(),
+            steps,
+            more_steps,
+            selected: selected.min(2),
+        }
+    }
+
+    pub fn option_labels() -> [&'static str; 3] {
+        ["1 Approve", "2 Edit", "3 Reject"]
     }
 }
 
@@ -88,6 +145,7 @@ pub struct UiState {
     pub state: AgentState,
     pub turn_active: bool,
     pub permission: Option<PermissionView>,
+    pub plan: Option<PlanView>,
     pub project_name: String,
     pub branch: String,
     pub provider: String,
@@ -108,6 +166,7 @@ impl UiState {
             state: AgentState::Initializing,
             turn_active: false,
             permission: None,
+            plan: None,
             project_name: String::new(),
             branch: String::new(),
             provider: String::new(),
@@ -170,13 +229,19 @@ pub fn render(frame: &mut Frame, ui: &UiState) {
         return;
     }
 
-    let permission_height = if ui.permission.is_some() { 7 } else { 0 };
+    let panel_height = if let Some(permission) = &ui.permission {
+        permission_panel_height(permission, area.width, area.height)
+    } else if let Some(plan) = &ui.plan {
+        plan_panel_height(plan, area.width, area.height)
+    } else {
+        0
+    };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints(vec![
             Constraint::Length(1),
             Constraint::Min(1),
-            Constraint::Length(permission_height),
+            Constraint::Length(panel_height),
             Constraint::Length(3),
             Constraint::Length(1),
         ])
@@ -186,6 +251,8 @@ pub fn render(frame: &mut Frame, ui: &UiState) {
     render_transcript(frame, chunks[1], ui);
     if let Some(permission) = &ui.permission {
         render_permission(frame, chunks[2], permission, ui);
+    } else if let Some(plan) = &ui.plan {
+        render_plan(frame, chunks[2], plan, ui);
     }
     render_input(frame, chunks[3], ui);
     render_status(frame, chunks[4], ui);
@@ -259,12 +326,14 @@ fn render_input(frame: &mut Frame, area: Rect, ui: &UiState) {
     let theme = &ui.theme;
     let title = if ui.permission.is_some() {
         " Permission answer above "
+    } else if ui.plan.is_some() {
+        " Plan approval above "
     } else if ui.turn_active {
         " Streaming / Ctrl+C cancels "
     } else {
         " Message / Enter sends / /help "
     };
-    let border_color = if ui.turn_active || ui.permission.is_some() {
+    let border_color = if ui.turn_active || ui.permission.is_some() || ui.plan.is_some() {
         theme.border
     } else {
         theme.accent
@@ -295,7 +364,7 @@ fn render_input(frame: &mut Frame, area: Rect, ui: &UiState) {
     }
     let visible = &ui.input[start..];
     let shown = clip_to_width(visible, available);
-    let input_style = if ui.turn_active || ui.permission.is_some() {
+    let input_style = if ui.turn_active || ui.permission.is_some() || ui.plan.is_some() {
         Style::default().fg(theme.muted)
     } else {
         Style::default().fg(theme.text)
@@ -311,11 +380,25 @@ fn render_input(frame: &mut Frame, area: Rect, ui: &UiState) {
     ]);
     frame.render_widget(Paragraph::new(line), inner);
 
-    if ui.permission.is_none() && !ui.turn_active {
+    if ui.permission.is_none() && ui.plan.is_none() && !ui.turn_active {
         let max_x = inner.x + inner.width.saturating_sub(1);
         let x = (inner.x + 2 + before_width as u16).min(max_x);
         frame.set_cursor_position(Position::new(x, inner.y));
     }
+}
+
+fn permission_panel_height(permission: &PermissionView, width: u16, height: u16) -> u16 {
+    let inner_width = width.saturating_sub(2).max(8) as usize;
+    let text_width = inner_width.saturating_sub(2).max(4);
+    let mut lines = 1usize; // tool and permissions
+    lines += wrap_line(&permission.summary, text_width).len();
+    lines += wrap_line(&format!("risk: {}", permission.risk), text_width).len();
+    lines += 1; // options
+    lines += 1; // hint
+    let detail = format!("args: {}", permission.detail.as_deref().unwrap_or("(none)"));
+    lines += wrap_line(&detail, text_width).len();
+    let total = (lines + 2) as u16;
+    total.min(height.saturating_sub(6).max(5))
 }
 
 fn render_permission(frame: &mut Frame, area: Rect, permission: &PermissionView, ui: &UiState) {
@@ -338,13 +421,14 @@ fn render_permission(frame: &mut Frame, area: Rect, permission: &PermissionView,
         return;
     }
     let width = inner.width as usize;
+    let text_width = width.saturating_sub(2).max(4);
     let perms = permission
         .permissions
         .iter()
         .map(|p| p.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let line1 = Line::from(vec![
+    let mut lines = vec![Line::from(vec![
         Span::styled(
             permission.tool_name.clone(),
             Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
@@ -353,24 +437,19 @@ fn render_permission(frame: &mut Frame, area: Rect, permission: &PermissionView,
             format!("  requires [{perms}]"),
             Style::default().fg(theme.warning),
         ),
-    ]);
-    let line2 = Line::from(Span::styled(
-        format!(
-            "  {}",
-            clip_str(&permission.summary, width.saturating_sub(2))
-        ),
-        Style::default().fg(theme.text),
-    ));
-    let detail = permission
-        .detail
-        .as_deref()
-        .map(|d| format!("  args: {d}"))
-        .unwrap_or_else(|| "  args: (none)".into());
-    let line3 = Line::from(Span::styled(
-        clip_str(&detail, width),
-        Style::default().fg(theme.muted),
-    ));
-
+    ])];
+    for piece in wrap_line(&permission.summary, text_width) {
+        lines.push(Line::from(Span::styled(
+            format!("  {piece}"),
+            Style::default().fg(theme.text),
+        )));
+    }
+    for piece in wrap_line(&format!("risk: {}", permission.risk), text_width) {
+        lines.push(Line::from(Span::styled(
+            format!("  {piece}"),
+            Style::default().fg(theme.warning),
+        )));
+    }
     let mut option_spans = Vec::new();
     for (index, label) in PermissionView::option_labels().iter().enumerate() {
         let style = if index == permission.selected {
@@ -384,13 +463,133 @@ fn render_permission(frame: &mut Frame, area: Rect, permission: &PermissionView,
         option_spans.push(Span::styled(format!(" {label} "), style));
         option_spans.push(Span::raw("  "));
     }
-    let line4 = Line::from(option_spans);
-    let line5 = Line::from(Span::styled(
+    lines.push(Line::from(option_spans));
+    lines.push(Line::from(Span::styled(
         "  Left/Right choose. Enter confirms. Esc denies.",
         Style::default().fg(theme.muted),
-    ));
+    )));
+    let detail = format!("args: {}", permission.detail.as_deref().unwrap_or("(none)"));
+    for piece in wrap_line(&detail, text_width) {
+        lines.push(Line::from(Span::styled(
+            format!("  {piece}"),
+            Style::default().fg(theme.muted),
+        )));
+    }
+    frame.render_widget(Paragraph::new(Text::from(lines)), inner);
+}
 
-    let lines = vec![line1, line2, line3, line4, line5];
+fn plan_panel_height(plan: &PlanView, width: u16, height: u16) -> u16 {
+    let inner_width = width.saturating_sub(2).max(8) as usize;
+    let text_width = inner_width.saturating_sub(2).max(4);
+    let mut lines = 1usize; // title
+    if !plan.summary.trim().is_empty() {
+        lines += wrap_line(plan.summary.trim(), text_width).len();
+    }
+    lines += plan.steps.len() * 2;
+    if plan.more_steps > 0 {
+        lines += 1;
+    }
+    lines += 1; // options
+    lines += 1; // hint
+    let total = (lines + 2) as u16;
+    total.min(height.saturating_sub(6).max(7))
+}
+
+fn render_plan(frame: &mut Frame, area: Rect, plan: &PlanView, ui: &UiState) {
+    let theme = &ui.theme;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme.plan).bg(theme.panel))
+        .style(Style::default().bg(theme.panel))
+        .title(Span::styled(
+            " Plan approval required ",
+            Style::default()
+                .fg(theme.plan)
+                .bg(theme.panel)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    let width = inner.width as usize;
+    let text_width = width.saturating_sub(2).max(4);
+    let mut lines = vec![Line::from(vec![
+        Span::styled(
+            format!("  {}", plan.title),
+            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("  [awaiting approval]", Style::default().fg(theme.plan)),
+    ])];
+    if !plan.summary.trim().is_empty() {
+        for piece in wrap_line(plan.summary.trim(), text_width) {
+            lines.push(Line::from(Span::styled(
+                format!("  {piece}"),
+                Style::default().fg(theme.muted),
+            )));
+        }
+    }
+    for (index, step) in plan.steps.iter().enumerate() {
+        let status_color = match step.status {
+            PlanStepStatus::Done => theme.success,
+            PlanStepStatus::Failed => theme.danger,
+            PlanStepStatus::InProgress => theme.accent,
+            _ => theme.muted,
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("  {}. [{status}] ", index + 1, status = step.status.label()),
+                Style::default().fg(status_color),
+            ),
+            Span::styled(
+                clip_str(&step.title, text_width.saturating_sub(16)),
+                Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        let files = if step.files.trim().is_empty() {
+            "(no files)"
+        } else {
+            step.files.trim()
+        };
+        let detail = format!(
+            "files: {files} | why: {} | done: {}",
+            step.rationale.trim(),
+            step.done_check.trim()
+        );
+        lines.push(Line::from(Span::styled(
+            clip_str(&format!("     {detail}"), width),
+            Style::default().fg(theme.muted),
+        )));
+    }
+    if plan.more_steps > 0 {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  ... and {} more step(s) in the transcript",
+                plan.more_steps
+            ),
+            Style::default().fg(theme.muted),
+        )));
+    }
+    let mut option_spans = Vec::new();
+    for (index, label) in PlanView::option_labels().iter().enumerate() {
+        let style = if index == plan.selected {
+            Style::default()
+                .fg(theme.bg)
+                .bg(theme.plan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.muted)
+        };
+        option_spans.push(Span::styled(format!(" {label} "), style));
+        option_spans.push(Span::raw("  "));
+    }
+    lines.push(Line::from(option_spans));
+    lines.push(Line::from(Span::styled(
+        "  Left/Right choose. Enter confirms. Esc rejects. Edit stops the turn so you can request changes.",
+        Style::default().fg(theme.muted),
+    )));
     frame.render_widget(Paragraph::new(Text::from(lines)), inner);
 }
 
@@ -422,6 +621,7 @@ pub fn build_transcript_lines(ui: &UiState, width: usize) -> Vec<Line<'static>> 
             ItemKind::User => ("YOU", theme.user),
             ItemKind::Assistant => ("AUREL", theme.accent),
             ItemKind::Plan => ("PLAN", theme.plan),
+            ItemKind::Diff => ("DIFF", theme.accent),
             ItemKind::Tool => ("TOOL", theme.tool),
             ItemKind::Permission => ("PERMISSION", theme.warning),
             ItemKind::Result { error } => {
@@ -452,9 +652,11 @@ pub fn build_transcript_lines(ui: &UiState, width: usize) -> Vec<Line<'static>> 
 
         let body_color = match item.kind {
             ItemKind::Error => theme.danger,
-            ItemKind::System | ItemKind::Tool | ItemKind::Result { .. } | ItemKind::Permission => {
-                theme.muted
-            }
+            ItemKind::System
+            | ItemKind::Tool
+            | ItemKind::Result { .. }
+            | ItemKind::Permission
+            | ItemKind::Diff => theme.muted,
             _ => theme.text,
         };
         let body_style = Style::default().fg(body_color);
@@ -467,10 +669,15 @@ pub fn build_transcript_lines(ui: &UiState, width: usize) -> Vec<Line<'static>> 
             item.body.as_str()
         };
         for logical in body.split('\n') {
+            let line_style = if item.kind == ItemKind::Diff {
+                diff_line_style(logical, theme)
+            } else {
+                body_style
+            };
             for piece in wrap_line(logical, body_width) {
                 out.push(Line::from(Span::styled(
                     format!("{indent}{piece}"),
-                    body_style,
+                    line_style,
                 )));
             }
         }
@@ -482,6 +689,24 @@ pub fn build_transcript_lines(ui: &UiState, width: usize) -> Vec<Line<'static>> 
         )));
     }
     out
+}
+
+fn diff_line_style(line: &str, theme: &Theme) -> Style {
+    if line.starts_with("+++") || line.starts_with("---") {
+        Style::default()
+            .fg(theme.muted)
+            .add_modifier(Modifier::BOLD)
+    } else if line.starts_with('+') {
+        Style::default().fg(theme.success)
+    } else if line.starts_with('-') {
+        Style::default().fg(theme.danger)
+    } else if line.starts_with("@@") {
+        Style::default().fg(theme.accent)
+    } else if line.starts_with('[') {
+        Style::default().fg(theme.warning)
+    } else {
+        Style::default().fg(theme.text)
+    }
 }
 
 fn push_welcome_lines(out: &mut Vec<Line<'static>>, body: &str, theme: &Theme, width: usize) {
@@ -739,6 +964,7 @@ mod tests {
             permissions: vec![PermissionClass::ReadProject],
             summary: "Read README.md".into(),
             detail: Some("{\"path\":\"README.md\"}".into()),
+            risk: "reads project files".into(),
         };
         ui.permission = Some(PermissionView::from_request(&request, 2));
         let text = render_to_text(&ui, 100, 28);
@@ -746,11 +972,68 @@ mod tests {
         assert!(text.contains("read_file"));
         assert!(text.contains("read_project"));
         assert!(text.contains("Read README.md"));
+        assert!(text.contains("risk: reads project files"));
+        assert!(text.contains("args: {\"path\":\"README.md\"}"));
         assert!(text.contains("1 Allow for session"));
         assert!(text.contains("2 Allow for project"));
         assert!(text.contains("3 Deny"));
         assert!(text.contains("Enter confirms. Esc denies."));
         assert_eq!(ui.permission.as_ref().unwrap().selected, 2);
+    }
+
+    #[test]
+    fn plan_panel_shows_steps_options_and_defaults_to_reject() {
+        use aurel_protocol::{Plan, PlanStep};
+        let mut ui = welcome_state();
+        let plan = Plan {
+            title: "Fix parser".into(),
+            summary: "Repair tokenizer and add a test.".into(),
+            status: aurel_protocol::PlanStatus::Proposed,
+            steps: vec![PlanStep {
+                title: "Inspect parser".into(),
+                description: String::new(),
+                target_files: vec!["src/parser.rs".into()],
+                rationale: "Find the failing token path.".into(),
+                done_check: "Cause is recorded.".into(),
+                status: PlanStepStatus::Pending,
+            }],
+        };
+        ui.plan = Some(PlanView::from_plan(&plan, 2));
+        let text = render_to_text(&ui, 110, 30);
+        assert!(text.contains("Plan approval required"));
+        assert!(text.contains("Fix parser"));
+        assert!(text.contains("Inspect parser"));
+        assert!(text.contains("src/parser.rs"), "{text}");
+        assert!(text.contains("Find the failing token path."));
+        assert!(text.contains("1 Approve"));
+        assert!(text.contains("2 Edit"));
+        assert!(text.contains("3 Reject"));
+        assert_eq!(ui.plan.as_ref().unwrap().selected, 2);
+    }
+
+    #[test]
+    fn diff_items_color_additions_and_removals_without_emoji() {
+        let mut ui = welcome_state();
+        ui.push(TranscriptItem::new(
+            ItemKind::Diff,
+            Some("1 file(s)".into()),
+            "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new",
+        ));
+        let text = render_to_text(&ui, 90, 28);
+        assert!(text.contains("DIFF"));
+        assert!(text.contains("-old"));
+        assert!(text.contains("+new"));
+        let lines = build_transcript_lines(&ui, 90);
+        let added = lines
+            .iter()
+            .find(|line| line.spans.iter().any(|s| s.content.contains("+new")))
+            .unwrap();
+        assert_eq!(added.spans[0].style.fg, Some(ui.theme.success));
+        let removed = lines
+            .iter()
+            .find(|line| line.spans.iter().any(|s| s.content.contains("-old")))
+            .unwrap();
+        assert_eq!(removed.spans[0].style.fg, Some(ui.theme.danger));
     }
 
     #[test]

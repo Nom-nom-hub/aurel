@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod model;
 pub mod permission;
+pub mod plan;
 pub mod provider;
 
 pub use agent::{AgentEvent, AgentState, RunOutcome};
@@ -16,6 +17,7 @@ pub use model::{
 pub use permission::{
     DefaultPolicy, ExecutionMode, PermissionClass, PermissionDecision, PermissionRequest,
 };
+pub use plan::{Plan, PlanDecision, PlanStatus, PlanStep, PlanStepStatus};
 pub use provider::{Provider, ProviderError, ProviderErrorKind, ProviderStream, StreamEvent};
 
 /// Version of the internal protocol. Bump it when persisted or streamed shapes

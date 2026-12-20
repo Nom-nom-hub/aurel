@@ -23,10 +23,11 @@ Examples:
   aurel                                      Open the interactive TUI in the current directory
   aurel .                                    Open the interactive TUI for a project path
   aurel \"Explain this repository\"           Run one turn noninteractively and stream to stdout
-  aurel . \"Find the auth bug\" --plan        Plan-only turn for that project
-  aurel --auto \"Add tests for parser\"       Opt into unattended project tools for this process
+  aurel . \"Find the auth bug\" --plan        Read-only plan turn; noninteractive plans are saved, not executed
+  aurel --auto \"Add tests for parser\"       Skip the plan gate and auto-allow project tools (permission checks still apply)
   aurel --resume                             Reopen the latest session for this project
   aurel --session <id>                       Reopen a specific session
+  aurel --rollback-session <id>              Roll back journaled file changes from a session
   aurel models --provider ollama --json      Discover models and capabilities
   aurel providers                            Show available and planned providers
   aurel config init                          Create the config file (never overwrites)
@@ -65,13 +66,19 @@ struct Cli {
     #[arg(long, value_name = "PROVIDER")]
     provider: Option<String>,
 
-    /// Run in read-only plan mode for this process.
+    /// Run in read-only plan mode for this process. A noninteractive plan is
+    /// saved and is not executed.
     #[arg(long, conflicts_with = "auto")]
     plan: bool,
 
-    /// Opt into unattended project tool execution for this process.
+    /// Skip the plan gate and opt into unattended project tool execution for
+    /// this process. Hard-denied operations and permission checks still apply.
     #[arg(long, conflicts_with = "plan")]
     auto: bool,
+
+    /// Roll back the journaled file changes of a session by id, then exit.
+    #[arg(long, value_name = "ID")]
+    rollback_session: Option<String>,
 
     /// Reopen the latest session for this project.
     #[arg(long, conflicts_with = "session")]
@@ -199,6 +206,30 @@ async fn async_main(cli: Cli) -> u8 {
             return 1;
         }
     };
+
+    if let Some(session_id) = cli.rollback_session.as_deref() {
+        let runtime = match Runtime::open(paths.clone(), config, &cwd) {
+            Ok(runtime) => runtime,
+            Err(err) => {
+                eprintln!("error: {err}");
+                return 1;
+            }
+        };
+        return match runtime.rollback_session(session_id) {
+            Ok(report) => {
+                println!("{}", report.summary());
+                if report.errors.is_empty() {
+                    0
+                } else {
+                    1
+                }
+            }
+            Err(err) => {
+                eprintln!("error: rollback failed: {err}");
+                1
+            }
+        };
+    }
 
     // Subcommands that need a runtime use the current directory as project.
     match &cli.command {
@@ -746,6 +777,15 @@ async fn run_one_shot(
             AgentEvent::Warning { message } => {
                 eprintln!("[warning] {message}");
             }
+            AgentEvent::PlanProposed { plan } => {
+                eprintln!("\n[plan]\n{}", plan.render_text());
+            }
+            AgentEvent::PlanUpdated { plan } => {
+                eprintln!("[plan] {}: {}", plan.title, plan.status.label());
+            }
+            AgentEvent::PlanDecided { decision, source } => {
+                eprintln!("[plan] {} ({source})", decision.as_str());
+            }
         }
     }
     let result = handle
@@ -827,6 +867,13 @@ mod tests {
     fn plan_and_auto_conflict() {
         assert!(Cli::try_parse_from(["aurel", "--plan", "--auto"]).is_err());
         assert!(Cli::try_parse_from(["aurel", "--resume", "--session", "abc"]).is_err());
+    }
+
+    #[test]
+    fn parses_rollback_session_flag() {
+        let cli = parse(&["aurel", "--rollback-session", "session-123"]);
+        assert_eq!(cli.rollback_session.as_deref(), Some("session-123"));
+        assert!(!cli.plan && !cli.auto && !cli.resume);
     }
 
     #[test]

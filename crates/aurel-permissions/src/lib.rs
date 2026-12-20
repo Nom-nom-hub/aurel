@@ -55,6 +55,42 @@ impl PermissionEngine {
         self.mode = mode;
     }
 
+    /// Change the in-memory fallback policy for this session only. It never
+    /// edits the user's config file.
+    pub fn set_default_policy(&mut self, policy: DefaultPolicy) {
+        self.default_policy = policy;
+    }
+
+    /// Add one session grant in memory. The caller persists it.
+    pub fn grant_session(&mut self, permission: PermissionClass) {
+        self.session_grants.insert(permission);
+    }
+
+    /// Add one project grant in memory (and its session grant). Returns true
+    /// when the project set changed.
+    pub fn grant_project(&mut self, permission: PermissionClass) -> bool {
+        self.session_grants.insert(permission);
+        self.project_grants.insert(permission)
+    }
+
+    /// Remove one session grant. Returns true when a grant was removed.
+    pub fn revoke_session(&mut self, permission: PermissionClass) -> bool {
+        self.session_grants.remove(&permission)
+    }
+
+    /// Remove one project grant in memory. The caller persists the removal.
+    pub fn revoke_project(&mut self, permission: PermissionClass) -> bool {
+        self.session_grants.remove(&permission);
+        self.project_grants.remove(&permission)
+    }
+
+    /// Clear all in-memory session grants. Returns true when anything changed.
+    pub fn clear_session_grants(&mut self) -> bool {
+        let changed = !self.session_grants.is_empty();
+        self.session_grants.clear();
+        changed
+    }
+
     pub fn default_policy(&self) -> DefaultPolicy {
         self.default_policy
     }
@@ -199,6 +235,7 @@ mod tests {
             permissions: classes.to_vec(),
             summary: "test".into(),
             detail: None,
+            risk: "test risk".into(),
         }
     }
 
@@ -386,6 +423,32 @@ mod tests {
             ])),
             PermissionCheck::NeedsApproval
         );
+    }
+
+    #[test]
+    fn revoking_grants_and_changing_default_policy_edits_effective_policy() {
+        let mut engine = PermissionEngine::new(
+            ExecutionMode::Approval,
+            DefaultPolicy::Ask,
+            false,
+            [PermissionClass::ReadProject, PermissionClass::WriteProject],
+            [PermissionClass::ReadProject, PermissionClass::WriteProject],
+        );
+        let write = request(&[PermissionClass::WriteProject]);
+        assert!(engine.revoke_project(PermissionClass::WriteProject));
+        assert!(!engine.revoke_project(PermissionClass::WriteProject));
+        assert!(!engine
+            .session_grants()
+            .contains(&PermissionClass::WriteProject));
+        assert_eq!(engine.check(&write), PermissionCheck::NeedsApproval);
+        engine.set_default_policy(DefaultPolicy::Deny);
+        assert!(matches!(
+            engine.check(&write),
+            PermissionCheck::Denied { .. }
+        ));
+        assert!(engine.revoke_session(PermissionClass::ReadProject));
+        assert!(!engine.revoke_session(PermissionClass::ReadProject));
+        assert!(!engine.clear_session_grants());
     }
 
     #[test]

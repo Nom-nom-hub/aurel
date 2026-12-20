@@ -1,5 +1,6 @@
 use crate::model::{ChatMessage, TokenUsage, ToolCall, ToolResult};
 use crate::permission::{PermissionDecision, PermissionRequest};
+use crate::plan::{Plan, PlanDecision};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -116,11 +117,14 @@ impl AgentState {
                         | Reviewing
                         | Failed
                 )
-                | (AwaitingApproval, Executing | EvaluatingResult | Failed)
+                | (
+                    AwaitingApproval,
+                    Executing | EvaluatingResult | Completed | Failed
+                )
                 | (WaitingForTool, EvaluatingResult | Recovering | Failed)
                 | (
                     EvaluatingResult,
-                    Executing | Planning | Recovering | Verifying | Failed
+                    Executing | Planning | Recovering | Verifying | Reviewing | Failed
                 )
                 | (Recovering, Executing | Planning | EvaluatingResult | Failed)
                 | (Verifying, Reviewing | Recovering | Failed)
@@ -171,6 +175,19 @@ pub enum AgentEvent {
     },
     ToolResult {
         result: ToolResult,
+    },
+    /// A structured plan was submitted by the model through the harness.
+    PlanProposed {
+        plan: Plan,
+    },
+    /// A plan or one of its steps changed status or content.
+    PlanUpdated {
+        plan: Plan,
+    },
+    /// The plan gate reached a decision (user or auto mode).
+    PlanDecided {
+        decision: PlanDecision,
+        source: String,
     },
     Usage {
         provider: String,

@@ -4,21 +4,30 @@
 //! per-session permission engines. Front ends (TUI and noninteractive CLI) use
 //! the same `start_turn` path and consume the same agent events.
 
+pub mod diff;
 pub mod logging;
+pub mod rollback;
 
-use aurel_agent::{AgentBuilder, AgentLimits, ApprovalHandler};
+use aurel_agent::{
+    AgentBuilder, AgentLimits, ApprovalHandler, NonInteractivePlanApproval, PlanApprovalHandler,
+};
 use aurel_config::{AppConfig, AurelPaths, ConfigError};
-use aurel_context::{git_branch, project_name, ContextBuilder, ContextBundle};
+use aurel_context::{
+    git_branch, project_name, AssembledContext, ContextBuilder, ContextBundle, ContextRequest,
+};
 use aurel_models::{ProviderRegistry, ProviderStatus};
 use aurel_permissions::PermissionEngine;
 use aurel_protocol::{
-    AgentEvent, ChatMessage, ExecutionMode, ModelInfo, PermissionClass, Provider, RunOutcome,
+    AgentEvent, ChatMessage, DefaultPolicy, ExecutionMode, ModelInfo, PermissionClass, Plan,
+    Provider, RunOutcome,
 };
 use aurel_storage::{Session, Storage, StorageError, UsageTotals};
 use aurel_tools::ToolRegistry;
 use chrono::Utc;
+pub use diff::{FileDiff, SessionDiff};
+pub use rollback::RollbackReport;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -92,6 +101,18 @@ pub struct PermissionSummary {
     pub project_grants: Vec<PermissionClass>,
 }
 
+/// One edit to the effective permission policy for a session. These edits
+/// never rewrite config.toml; durable grant changes are stored in SQLite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionEdit {
+    AllowSession(PermissionClass),
+    AllowProject(PermissionClass),
+    RevokeSession(PermissionClass),
+    RevokeProject(PermissionClass),
+    ClearSession,
+    SetDefaultPolicy(DefaultPolicy),
+}
+
 /// Snapshot for `/memory`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MemoryStatus {
@@ -135,6 +156,8 @@ pub struct Runtime {
     project_root: PathBuf,
     permission_engines: Mutex<HashMap<String, Arc<AsyncMutex<PermissionEngine>>>>,
     session_modes: Mutex<HashMap<String, ExecutionMode>>,
+    session_policies: Mutex<HashMap<String, DefaultPolicy>>,
+    model_windows: Mutex<HashMap<String, Option<u64>>>,
 }
 
 impl Runtime {
@@ -180,6 +203,8 @@ impl Runtime {
             project_root: root,
             permission_engines: Mutex::new(HashMap::new()),
             session_modes: Mutex::new(HashMap::new()),
+            session_policies: Mutex::new(HashMap::new()),
+            model_windows: Mutex::new(HashMap::new()),
         })
     }
 
@@ -365,12 +390,25 @@ impl Runtime {
                 tracing::warn!(%err, "could not load project permission grants");
                 Vec::new()
             });
+        let session_grants = self
+            .storage
+            .list_session_grants(session_id)
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "could not load session permission grants");
+                Vec::new()
+            });
+        let policy = self
+            .session_policies
+            .lock()
+            .ok()
+            .and_then(|policies| policies.get(session_id).copied())
+            .unwrap_or(self.config.security.default_policy);
         let engine = PermissionEngine::new(
             mode,
-            self.config.security.default_policy,
+            policy,
             self.config.security.allow_network,
             grants,
-            [],
+            session_grants,
         );
         let shared = Arc::new(AsyncMutex::new(engine));
         if let Ok(mut engines) = self.permission_engines.lock() {
@@ -386,13 +424,50 @@ impl Runtime {
     ) -> Result<PermissionSummary, RuntimeError> {
         let engine = self.engine_for_session(session_id).await?;
         let engine = engine.lock().await;
-        Ok(PermissionSummary {
-            mode: engine.mode(),
-            default_policy: engine.default_policy().to_string(),
-            allow_network: engine.allow_network(),
-            session_grants: engine.session_grants().iter().copied().collect(),
-            project_grants: engine.project_grants().iter().copied().collect(),
-        })
+        Ok(summary_from_engine(&engine))
+    }
+
+    /// Edit the effective permission policy for a session and persist durable
+    /// grant changes. The config file is never changed.
+    pub async fn apply_permission_edit(
+        &self,
+        session_id: &str,
+        edit: PermissionEdit,
+    ) -> Result<PermissionSummary, RuntimeError> {
+        let engine = self.engine_for_session(session_id).await?;
+        let mut engine = engine.lock().await;
+        match edit {
+            PermissionEdit::AllowSession(permission) => {
+                engine.grant_session(permission);
+                self.storage.add_session_grant(session_id, permission)?;
+            }
+            PermissionEdit::AllowProject(permission) => {
+                engine.grant_project(permission);
+                self.storage
+                    .add_project_grant(&self.project_root, permission)?;
+            }
+            PermissionEdit::RevokeSession(permission) => {
+                engine.revoke_session(permission);
+                self.storage.remove_session_grant(session_id, permission)?;
+            }
+            PermissionEdit::RevokeProject(permission) => {
+                engine.revoke_project(permission);
+                self.storage
+                    .remove_project_grant(&self.project_root, permission)?;
+                self.storage.remove_session_grant(session_id, permission)?;
+            }
+            PermissionEdit::ClearSession => {
+                engine.clear_session_grants();
+                self.storage.clear_session_grants(session_id)?;
+            }
+            PermissionEdit::SetDefaultPolicy(policy) => {
+                engine.set_default_policy(policy);
+                if let Ok(mut policies) = self.session_policies.lock() {
+                    policies.insert(session_id.to_string(), policy);
+                }
+            }
+        }
+        Ok(summary_from_engine(&engine))
     }
 
     pub fn memory_status(&self) -> MemoryStatus {
@@ -414,21 +489,141 @@ impl Runtime {
         }
     }
 
-    /// Build the context that the next turn would use. Reads the filesystem
-    /// and never contacts a provider.
+    /// Resolve the real context window for a provider/model pair. Config wins
+    /// for adapters that take an explicit window; otherwise capability
+    /// discovery is used with a short bound. Unknown stays `None`.
+    async fn context_window_for(&self, provider_id: &str, model_id: &str) -> Option<u64> {
+        let key = format!("{provider_id}/{model_id}");
+        if let Ok(windows) = self.model_windows.lock() {
+            if let Some(cached) = windows.get(&key) {
+                return *cached;
+            }
+        }
+        if let Some(known) = self.known_context_window(provider_id) {
+            if let Ok(mut windows) = self.model_windows.lock() {
+                windows.insert(key, Some(known));
+            }
+            return Some(known);
+        }
+        let Ok(provider) = self.registry.provider(provider_id) else {
+            return None;
+        };
+        let cancel = CancellationToken::new();
+        let result =
+            tokio::time::timeout(Duration::from_secs(3), provider.discover_models(&cancel)).await;
+        if let Ok(Ok(models)) = result {
+            let window = models
+                .into_iter()
+                .find(|m| m.matches_id(model_id))
+                .and_then(|m| m.capabilities.context_window);
+            if let Ok(mut windows) = self.model_windows.lock() {
+                windows.insert(key, window);
+            }
+            return window;
+        }
+        None
+    }
+
+    /// Build the static context preview without contacting a provider. Uses a
+    /// cached discovered window when one is available.
     pub fn context_preview(&self, session_id: &str) -> Result<ContextBundle, RuntimeError> {
         let session = self.get_session(session_id)?;
-        let window = self.known_context_window(&session.provider);
+        let key = format!("{}/{}", session.provider, session.model);
+        let window = self.known_context_window(&session.provider).or_else(|| {
+            self.model_windows
+                .lock()
+                .ok()
+                .and_then(|windows| windows.get(&key).copied().flatten())
+        });
         let builder = ContextBuilder::new(&self.project_root, self.config.context.clone());
         Ok(builder.build(window))
     }
 
-    /// Start one turn. The user message is persisted before the background
-    /// agent task starts; assistant and tool messages are persisted on finish.
+    /// Assemble the complete next-request context for `/context`, including
+    /// stored conversation, tool results, latest plan, open-file candidates,
+    /// instructions, project map and per-section quotas. Performs bounded
+    /// capability discovery when the context window is not yet cached.
+    pub async fn context_overview(
+        &self,
+        session_id: &str,
+    ) -> Result<AssembledContext, RuntimeError> {
+        let session = self.get_session(session_id)?;
+        let window = self
+            .context_window_for(&session.provider, &session.model)
+            .await;
+        let stored = self.storage.list_messages(session_id)?;
+        let conversation: Vec<ChatMessage> = stored.into_iter().map(|m| m.message).collect();
+        let plan = self
+            .storage
+            .latest_plan(session_id)
+            .ok()
+            .flatten()
+            .map(|stored| stored.plan);
+        let open_files = self.open_file_candidates(session_id, plan.as_ref());
+        let builder = ContextBuilder::new(&self.project_root, self.config.context.clone());
+        Ok(builder.assemble(ContextRequest {
+            context_window: window,
+            conversation,
+            plan,
+            open_files,
+        }))
+    }
+
+    fn open_file_candidates(&self, session_id: &str, plan: Option<&Plan>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        if let Some(plan) = plan {
+            for step in &plan.steps {
+                if matches!(
+                    step.status,
+                    aurel_protocol::PlanStepStatus::Pending
+                        | aurel_protocol::PlanStepStatus::InProgress
+                ) {
+                    for file in &step.target_files {
+                        push_open_file(&self.project_root, &mut out, &mut seen, file);
+                    }
+                }
+            }
+        }
+        if out.len() < 8 {
+            if let Ok(calls) = self.storage.list_tool_calls(session_id) {
+                for record in calls.iter().rev().take(40) {
+                    if !matches!(
+                        record.name.as_str(),
+                        "read_file" | "write_file" | "edit_file"
+                    ) {
+                        continue;
+                    }
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&record.arguments)
+                    {
+                        if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
+                            push_open_file(&self.project_root, &mut out, &mut seen, path);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Start one turn with the default noninteractive plan gate (a submitted
+    /// plan is saved but not executed).
     pub async fn start_turn(
         &self,
         request: TurnRequest,
         approval: Arc<dyn ApprovalHandler>,
+    ) -> Result<TurnHandle, RuntimeError> {
+        self.start_turn_with_plan_approval(request, approval, Arc::new(NonInteractivePlanApproval))
+            .await
+    }
+
+    /// Start one turn. The user message is persisted before the background
+    /// agent task starts; assistant and tool messages are persisted on finish.
+    pub async fn start_turn_with_plan_approval(
+        &self,
+        request: TurnRequest,
+        approval: Arc<dyn ApprovalHandler>,
+        plan_approval: Arc<dyn PlanApprovalHandler>,
     ) -> Result<TurnHandle, RuntimeError> {
         let input = request.input.trim().to_string();
         if input.is_empty() {
@@ -447,13 +642,23 @@ impl Runtime {
         // Validate the provider before writing anything.
         let provider = self.registry.provider(&session.provider)?;
 
-        let context_window = self.known_context_window(&session.provider);
-        let bundle =
-            ContextBuilder::new(&project_root, self.config.context.clone()).build(context_window);
-
+        let context_window = self
+            .context_window_for(&session.provider, &session.model)
+            .await;
         let stored = self.storage.list_messages(&session.id)?;
         let mut conversation: Vec<ChatMessage> = stored.into_iter().map(|m| m.message).collect();
         conversation.push(ChatMessage::user(input.clone()));
+        let stored_plan = self.storage.latest_plan(&session.id).ok().flatten();
+        let plan_for_context = stored_plan.as_ref().map(|stored| stored.plan.clone());
+        let open_files = self.open_file_candidates(&session.id, plan_for_context.as_ref());
+        let assembled = ContextBuilder::new(&project_root, self.config.context.clone()).assemble(
+            ContextRequest {
+                context_window,
+                conversation: conversation.clone(),
+                plan: plan_for_context,
+                open_files,
+            },
+        );
 
         if session.title.trim().is_empty() {
             self.storage
@@ -477,6 +682,15 @@ impl Runtime {
 
         let (tx, rx) = mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
+        for warning in assembled
+            .warnings
+            .iter()
+            .chain(assembled.truncations.iter())
+        {
+            let _ = tx.send(AgentEvent::Warning {
+                message: warning.clone(),
+            });
+        }
         let agent = AgentBuilder::new(
             provider,
             session.model.clone(),
@@ -485,19 +699,21 @@ impl Runtime {
             self.storage.clone(),
             tx,
         )
-        .system_prompt(bundle.system_prompt)
+        .system_prompt(assembled.system_prompt)
         .tools(ToolRegistry::with_builtin_tools())
         .permissions(engine)
         .approval(approval)
+        .plan_approval(plan_approval)
         .limits(limits)
         .cancel(cancel.clone())
         .build();
 
         let storage = self.storage.clone();
         let session_id = session.id.clone();
+        let working = assembled.messages;
         tracing::info!(session = %session_id, provider = %session.provider, model = %session.model, "turn started");
         let task = tokio::spawn(async move {
-            let outcome = agent.run(conversation).await;
+            let outcome = agent.run(working).await;
             let mut save_error = None;
             for message in &outcome.messages {
                 if let Err(err) = storage.add_message(&session_id, message) {
@@ -542,6 +758,27 @@ impl Runtime {
         approval: Arc<dyn ApprovalHandler>,
     ) -> Result<(TurnResult, Vec<AgentEvent>), RuntimeError> {
         let handle = self.start_turn(request, approval).await?;
+        self.collect_turn(handle).await
+    }
+
+    /// Collect events and the final result for a turn started with an explicit
+    /// plan approval handler.
+    pub async fn run_turn_collect_with_plan_approval(
+        &self,
+        request: TurnRequest,
+        approval: Arc<dyn ApprovalHandler>,
+        plan_approval: Arc<dyn PlanApprovalHandler>,
+    ) -> Result<(TurnResult, Vec<AgentEvent>), RuntimeError> {
+        let handle = self
+            .start_turn_with_plan_approval(request, approval, plan_approval)
+            .await?;
+        self.collect_turn(handle).await
+    }
+
+    async fn collect_turn(
+        &self,
+        handle: TurnHandle,
+    ) -> Result<(TurnResult, Vec<AgentEvent>), RuntimeError> {
         let mut events = Vec::new();
         let mut events_rx = handle.events;
         while let Some(event) = events_rx.recv().await {
@@ -556,6 +793,29 @@ impl Runtime {
 
     pub fn session_usage(&self, session_id: &str) -> Result<UsageTotals, RuntimeError> {
         Ok(self.storage.usage_totals(session_id)?)
+    }
+
+    /// Roll back the session's journaled file changes in reverse order. Uses
+    /// the session's own project root, so rollback works by session id from any
+    /// working directory. External paths are refused.
+    pub fn rollback_session(&self, session_id: &str) -> Result<RollbackReport, RuntimeError> {
+        let session = self.get_session(session_id)?;
+        let root = PathBuf::from(&session.project_root);
+        if !root.is_dir() {
+            return Err(RuntimeError::InvalidProjectRoot(session.project_root));
+        }
+        Ok(rollback::rollback_session_changes(
+            &self.storage,
+            session_id,
+            &root,
+        )?)
+    }
+
+    /// Unified diff of journaled, not-yet-rolled-back session changes.
+    pub fn session_diff(&self, session_id: &str) -> Result<SessionDiff, RuntimeError> {
+        let _ = self.get_session(session_id)?;
+        let entries = self.storage.list_journal_entries(session_id, true)?;
+        Ok(diff::session_diff_from_journal(entries.iter()))
     }
 
     /// Diagnostics for `aurel doctor`. Network checks use a bounded timeout
@@ -736,7 +996,7 @@ impl Runtime {
             _ => out.push(Diagnostic {
                 name: "git".into(),
                 status: DiagnosticStatus::Warn,
-                detail: "git executable not found; future git tools will be unavailable".into(),
+                detail: "git executable not found; git tools (status/diff/log/add/commit/branch) will report an error".into(),
             }),
         }
 
@@ -757,6 +1017,54 @@ impl Runtime {
         });
 
         out
+    }
+}
+
+fn push_open_file(root: &Path, out: &mut Vec<String>, seen: &mut BTreeSet<String>, raw: &str) {
+    if out.len() >= 8 {
+        return;
+    }
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return;
+    }
+    let rel = Path::new(raw);
+    if rel.is_absolute()
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return;
+    }
+    let candidate = root.join(rel);
+    if !candidate.is_file() {
+        return;
+    }
+    let Ok(canonical) = std::fs::canonicalize(&candidate) else {
+        return;
+    };
+    if !canonical.starts_with(root) {
+        return;
+    }
+    if seen.insert(raw.to_string()) {
+        out.push(raw.to_string());
+    }
+}
+
+fn summary_from_engine(engine: &PermissionEngine) -> PermissionSummary {
+    PermissionSummary {
+        mode: engine.mode(),
+        default_policy: engine.default_policy().to_string(),
+        allow_network: engine.allow_network(),
+        session_grants: engine.session_grants().iter().copied().collect(),
+        project_grants: engine.project_grants().iter().copied().collect(),
     }
 }
 

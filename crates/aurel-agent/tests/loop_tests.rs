@@ -260,8 +260,8 @@ async fn plain_turn_follows_the_state_machine_and_records_usage() {
     );
     assert_eq!(
         requests[0].tools.len(),
-        2,
-        "capable model must receive tool definitions"
+        17,
+        "capable model must receive all built-in tool definitions"
     );
 
     let totals = setup.storage.usage_totals(&setup.session_id).unwrap();
@@ -1226,7 +1226,7 @@ async fn untagged_model_name_matches_provider_latest_tag() {
         requests[0].model, "qwen2.5-coder:latest",
         "request uses the discovered id"
     );
-    assert_eq!(requests[0].tools.len(), 2);
+    assert_eq!(requests[0].tools.len(), 17);
 }
 
 #[tokio::test]
