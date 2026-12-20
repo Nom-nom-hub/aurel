@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aurel-protocol",
+    "crates/aurel-config",
+    "crates/aurel-storage",
+    "crates/aurel-permissions",
+    "crates/aurel-tools",
+    "crates/aurel-context",
+    "crates/aurel-models",
+    "crates/aurel-agent",
+    "crates/aurel-runtime",
+    "crates/aurel-tui",
+    "crates/aurel-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+
+[workspace.dependencies]
+async-stream = "0.3"
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+crossterm = { version = "0.28.1", features = ["event-stream"] }
+dirs = "5.0"
+futures-util = "0.3"
+ratatui = "0.29.0"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tempfile = "3"
+thiserror = "1.0"
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time", "signal", "net", "io-util", "io-std", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+unicode-width = "0.2"
+uuid = { version = "1.10", features = ["v4", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

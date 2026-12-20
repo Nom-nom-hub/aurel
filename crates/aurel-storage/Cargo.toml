@@ -1,0 +1,19 @@
+[package]
+name = "aurel-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "SQLite persistence with migrations for AUREL sessions and runtime evidence."
+license.workspace = true
+
+[dependencies]
+aurel-protocol = { path = "../aurel-protocol" }
+chrono.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

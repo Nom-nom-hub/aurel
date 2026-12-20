@@ -1,0 +1,27 @@
+[package]
+name = "aurel-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "AUREL command-line interface."
+license.workspace = true
+
+[[bin]]
+name = "aurel"
+path = "src/main.rs"
+
+[dependencies]
+aurel-agent = { path = "../aurel-agent" }
+aurel-config = { path = "../aurel-config" }
+aurel-models = { path = "../aurel-models" }
+aurel-protocol = { path = "../aurel-protocol" }
+aurel-runtime = { path = "../aurel-runtime" }
+aurel-tui = { path = "../aurel-tui" }
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

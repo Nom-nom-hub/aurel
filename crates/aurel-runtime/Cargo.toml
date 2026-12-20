@@ -1,0 +1,29 @@
+[package]
+name = "aurel-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Bootstrap, sessions, turns, diagnostics and logging for AUREL."
+license.workspace = true
+
+[dependencies]
+aurel-agent = { path = "../aurel-agent" }
+aurel-config = { path = "../aurel-config" }
+aurel-context = { path = "../aurel-context" }
+aurel-models = { path = "../aurel-models" }
+aurel-permissions = { path = "../aurel-permissions" }
+aurel-protocol = { path = "../aurel-protocol" }
+aurel-storage = { path = "../aurel-storage" }
+aurel-tools = { path = "../aurel-tools" }
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+aurel-models = { path = "../aurel-models" }
+tempfile.workspace = true

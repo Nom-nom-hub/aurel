@@ -1,0 +1,14 @@
+[package]
+name = "aurel-context"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Workspace discovery and context assembly for AUREL."
+license.workspace = true
+
+[dependencies]
+aurel-config = { path = "../aurel-config" }
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

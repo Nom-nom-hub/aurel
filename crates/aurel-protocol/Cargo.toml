@@ -1,0 +1,14 @@
+[package]
+name = "aurel-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared domain types and provider contracts for AUREL."
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio-util.workspace = true

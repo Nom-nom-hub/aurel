@@ -1,0 +1,10 @@
+[package]
+name = "aurel-permissions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Default-deny permission engine for AUREL tool execution."
+license.workspace = true
+
+[dependencies]
+aurel-protocol = { path = "../aurel-protocol" }

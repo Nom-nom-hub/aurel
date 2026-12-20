@@ -1,0 +1,26 @@
+[package]
+name = "aurel-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Interactive Ratatui terminal interface for AUREL."
+license.workspace = true
+
+[dependencies]
+aurel-agent = { path = "../aurel-agent" }
+aurel-config = { path = "../aurel-config" }
+aurel-protocol = { path = "../aurel-protocol" }
+aurel-runtime = { path = "../aurel-runtime" }
+aurel-storage = { path = "../aurel-storage" }
+aurel-tools = { path = "../aurel-tools" }
+crossterm.workspace = true
+futures-util.workspace = true
+ratatui.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+aurel-models = { path = "../aurel-models" }
+tempfile.workspace = true

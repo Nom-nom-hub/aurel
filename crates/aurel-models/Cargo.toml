@@ -1,0 +1,22 @@
+[package]
+name = "aurel-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Provider contract implementations: Ollama, OpenAI-compatible endpoints and a scripted mock."
+license.workspace = true
+
+[dependencies]
+aurel-config = { path = "../aurel-config" }
+aurel-protocol = { path = "../aurel-protocol" }
+async-stream.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
